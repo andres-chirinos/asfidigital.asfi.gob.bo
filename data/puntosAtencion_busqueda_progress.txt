@@ -1,0 +1,6 @@
+processed=21672
+total=21672
+success_requests=1037
+rows_collected=11828
+elapsed_seconds=5465.88
+eta_seconds=0.00
