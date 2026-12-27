@@ -414,16 +414,20 @@ def count_csv_rows(path: Path) -> int:
 
 def _parse_timestamp_utc(value: str) -> datetime:
     cleaned = value.strip()
-    if cleaned.endswith("Z"):
-        return datetime.fromisoformat(cleaned.replace("Z", "+00:00")).astimezone(
-            timezone.utc
+    if not cleaned:
+        raise ValueError("Timestamp string must not be empty.")
+    if cleaned.endswith(("Z", "z")):
+        dt = datetime.fromisoformat(cleaned[:-1] + "+00:00")
+    else:
+        try:
+            dt = datetime.strptime(cleaned, "%Y-%m-%dT%H:%M:%S.%f%z")
+        except ValueError:
+            dt = datetime.fromisoformat(cleaned)
+    if dt.tzinfo is None:
+        raise ValueError(
+            f"Timestamp must include an explicit timezone offset: {value!r}"
         )
-    try:
-        return datetime.strptime(cleaned, "%Y-%m-%dT%H:%M:%S.%f%z").astimezone(
-            timezone.utc
-        )
-    except ValueError:
-        return datetime.fromisoformat(cleaned).astimezone(timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _format_timestamp_rfc3339(dt: datetime) -> str:
@@ -912,6 +916,60 @@ class ASFIExtractor:
         )
         return manifest_path
 
+    def _read_cache_snapshot(self, cache_path: Path) -> list[dict[str, Any]]:
+        """Read and verify a cached combination snapshot fail-closed."""
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: {exc}"
+            ) from exc
+
+        if not isinstance(cached, dict):
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: "
+                f"expected JSON object, got {type(cached).__name__}"
+            )
+
+        items = cached.get("items")
+        if not isinstance(items, list) or not all(
+            isinstance(item, dict) for item in items
+        ):
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: "
+                "'items' must be a list of JSON objects"
+            )
+
+        expected_sha = cached.get("raw_sha256")
+        if not isinstance(expected_sha, str) or len(expected_sha) != 64:
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: "
+                "missing or malformed 'raw_sha256'"
+            )
+
+        try:
+            canonical_items = json.dumps(
+                items,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: "
+                f"invalid items payload ({exc})"
+            ) from exc
+
+        actual_sha = hashlib.sha256(canonical_items).hexdigest()
+        if expected_sha != actual_sha:
+            raise ASFIRequestError(
+                f"Cache integrity check failed for {cache_path}: "
+                f"raw_sha256 mismatch (expected {expected_sha!r}, actual {actual_sha!r})"
+            )
+
+        return items
+
     def fetch_combination(
         self,
         cod_dept: str,
@@ -923,8 +981,7 @@ class ASFIExtractor:
         cache_hit = False
 
         if self.config.use_cache and cache_path is not None and cache_path.is_file():
-            cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            raw_items = cached.get("items", [])
+            raw_items = self._read_cache_snapshot(cache_path)
             cache_hit = True
         else:
             url = self._build_url(cod_dept, cod_entidad, cgrupo)
@@ -1002,7 +1059,10 @@ class ASFIExtractor:
 
         fetched_tipos: list[dict[str, Any]] | None = None
         if grupos is not None:
-            grupo_codes = sorted({str(g).strip() for g in grupos})
+            cleaned_grupos = [str(g).strip() for g in grupos]
+            if any(not g for g in cleaned_grupos):
+                raise ValueError("Grupo filter values must be non-empty strings.")
+            grupo_codes = sorted(set(cleaned_grupos))
         elif not need_fetch_tipos:
             with tipos_csv.open("r", encoding="utf-8", newline="") as fh:
                 grupo_codes = sorted(
@@ -1018,11 +1078,15 @@ class ASFIExtractor:
                 }
             )
 
-        dept_codes = (
-            list(dict.fromkeys(str(d).strip() for d in departamentos))
-            if departamentos is not None
-            else list(DEPARTAMENTOS.keys())
-        )
+        if departamentos is not None:
+            cleaned_depts = [str(d).strip() for d in departamentos]
+            if any(not d for d in cleaned_depts):
+                raise ValueError(
+                    "Departamento filter values must be non-empty strings."
+                )
+            dept_codes = list(dict.fromkeys(cleaned_depts))
+        else:
+            dept_codes = list(DEPARTAMENTOS.keys())
 
         combinations = [
             (dept, ent, grp)

@@ -169,17 +169,27 @@ def extract_cmd(
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
-    dept_codes = (
-        list(dict.fromkeys(str(d).strip() for d in departamentos))
-        if departamentos
-        else list(DEPARTAMENTOS.keys())
-    )
+    if departamentos:
+        cleaned_depts = [str(d).strip() for d in departamentos]
+        if any(not d for d in cleaned_depts):
+            raise click.ClickException(
+                "Departamento filter values must be non-empty strings."
+            )
+        dept_codes = list(dict.fromkeys(cleaned_depts))
+    else:
+        dept_codes = list(DEPARTAMENTOS.keys())
     entidad_ids: list[int] | None = (
         sorted({int(e) for e in entidades}) if entidades else None
     )
-    grupo_codes: list[str] | None = (
-        sorted({str(g).strip() for g in grupos}) if grupos else None
-    )
+    if grupos:
+        cleaned_grupos = [str(g).strip() for g in grupos]
+        if any(not g for g in cleaned_grupos):
+            raise click.ClickException(
+                "Grupo filter values must be non-empty strings."
+            )
+        grupo_codes: list[str] | None = sorted(set(cleaned_grupos))
+    else:
+        grupo_codes = None
 
     if dry_run:
         if entidad_ids is None:
@@ -333,7 +343,7 @@ def manifest_raw_cmd(raw_dir: Path, manifest: Path | None) -> None:
     """Generate or refresh data/raw/manifest.json for the 3 raw CSV snapshots."""
     try:
         written = write_raw_manifest(raw_dir, manifest_path=manifest)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError, OSError, csv.Error) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Wrote raw manifest to {written}")
 
@@ -367,7 +377,7 @@ def transform_cmd(raw_dir: Path, processed_dir: Path, verify_raw: bool) -> None:
             processed_dir=processed_dir,
             verify_raw=verify_raw,
         )
-    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+    except (ValueError, FileNotFoundError, RuntimeError, KeyError, OSError, csv.Error) as exc:
         raise click.ClickException(str(exc)) from exc
 
     dedup = result.report["deduplication"]

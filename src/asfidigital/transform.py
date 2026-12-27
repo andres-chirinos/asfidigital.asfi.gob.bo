@@ -199,16 +199,20 @@ def _parse_bool(value: Any) -> bool:
 
 def _parse_utc_timestamp(value: str) -> datetime:
     cleaned = value.strip()
-    if cleaned.endswith("Z"):
-        return datetime.fromisoformat(cleaned.replace("Z", "+00:00")).astimezone(
-            timezone.utc
+    if not cleaned:
+        raise ValueError("Timestamp string must not be empty.")
+    if cleaned.endswith(("Z", "z")):
+        dt = datetime.fromisoformat(cleaned[:-1] + "+00:00")
+    else:
+        try:
+            dt = datetime.strptime(cleaned, "%Y-%m-%dT%H:%M:%S.%f%z")
+        except ValueError:
+            dt = datetime.fromisoformat(cleaned)
+    if dt.tzinfo is None:
+        raise ValueError(
+            f"Timestamp must include an explicit timezone offset: {value!r}"
         )
-    try:
-        return datetime.strptime(cleaned, "%Y-%m-%dT%H:%M:%S.%f%z").astimezone(
-            timezone.utc
-        )
-    except ValueError:
-        return datetime.fromisoformat(cleaned).astimezone(timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _format_utc_rfc3339(dt: datetime) -> str:
@@ -569,16 +573,26 @@ def run_transform(
     with tipos_raw_path.open("r", encoding="utf-8", newline="") as fh:
         raw_tipos = list(csv.DictReader(fh))
 
-    tipos_rows: list[dict[str, Any]] = [
-        {
-            "cgrupo": _normalize_lf(row["cgrupo"]).strip(),
-            "desGrupo": _normalize_lf(row["desGrupo"]).strip(),
-            "ccodigo": _normalize_lf(row["ccodigo"]).strip(),
-            "tnombre": _normalize_lf(row["tnombre"]).strip(),
-            "tdescripcion": _normalize_lf(row["tdescripcion"]).strip(),
-        }
-        for row in raw_tipos
-    ]
+    seen_tipo_codes: set[str] = set()
+    tipos_rows: list[dict[str, Any]] = []
+    for row in raw_tipos:
+        ccodigo = _normalize_lf(row["ccodigo"]).strip()
+        if not ccodigo:
+            raise ValueError("Empty ccodigo in puntosAtencion_tipos.csv")
+        if ccodigo in seen_tipo_codes:
+            raise ValueError(
+                f"Duplicate ccodigo in puntosAtencion_tipos.csv: {ccodigo!r}"
+            )
+        seen_tipo_codes.add(ccodigo)
+        tipos_rows.append(
+            {
+                "cgrupo": _normalize_lf(row["cgrupo"]).strip(),
+                "desGrupo": _normalize_lf(row["desGrupo"]).strip(),
+                "ccodigo": ccodigo,
+                "tnombre": _normalize_lf(row["tnombre"]).strip(),
+                "tdescripcion": _normalize_lf(row["tdescripcion"]).strip(),
+            }
+        )
     tipos_rows.sort(key=lambda r: (r["cgrupo"], r["ccodigo"]))
     tipo_to_cgrupo = {r["ccodigo"]: r["cgrupo"] for r in tipos_rows}
 
@@ -588,8 +602,16 @@ def run_transform(
 
     entidades_sigla_trimmed = 0
     tipo_entidad_parse_errors = 0
+    seen_entidad_ids: set[int] = set()
     entidades_rows: list[dict[str, Any]] = []
     for row in raw_entidades:
+        cod_entidad_id = int(row["codEntidad"])
+        if cod_entidad_id in seen_entidad_ids:
+            raise ValueError(
+                f"Duplicate codEntidad in entidades_mercado.csv: {cod_entidad_id}"
+            )
+        seen_entidad_ids.add(cod_entidad_id)
+
         raw_sigla = row["sigla"]
         clean_sigla = _normalize_lf(raw_sigla).strip()
         if clean_sigla != raw_sigla:
@@ -605,7 +627,7 @@ def run_transform(
 
         entidades_rows.append(
             {
-                "codEntidad": int(row["codEntidad"]),
+                "codEntidad": cod_entidad_id,
                 "codEnvio": _normalize_lf(row["codEnvio"]).strip(),
                 "razonSocial": _normalize_lf(row["razonSocial"]),
                 "sigla": clean_sigla,
@@ -704,7 +726,7 @@ def run_transform(
         else:
             valid_native_rows += 1
 
-        raw_phone = _normalize_lf(row.get("html_telefono", ""))
+        raw_phone = _normalize_lf(row.get("html_telefono", "")).strip()
         phone_val = raw_phone if raw_phone != "" else None
         if phone_val is None:
             html_telefono_null_rows += 1
