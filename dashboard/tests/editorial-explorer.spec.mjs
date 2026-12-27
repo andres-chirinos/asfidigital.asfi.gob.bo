@@ -1296,6 +1296,295 @@ test.describe('Tier 3 — Interactive Features', () => {
 
     monitors.assertClean('Tier 3 mapa paf filter invariant');
   });
+
+  test('Mapa clears stale nearest state on invalid coords, supports Unicode minus/+ coords, and uses singular small-N copy', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+    await page.goto(routeUrl('/mapa/'));
+    await waitForRouteReady(page, '/mapa/');
+
+    // Unicode minus (U+2212) with comma decimals succeeds and selects PAF 1518
+    await page.fill('#geo-lat', '−16,4957');
+    await page.fill('#geo-lon', '−68,1336');
+    await page.click('#geo-form button[type="submit"]');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(5);
+    expect(await page.locator('#nearest-list .nearest-item').first().getAttribute('data-paf')).toBe('1518');
+    await expect(page.locator('#mapa-detail')).toContainText('Distancia');
+    await expect(page.locator('#geo-status')).not.toHaveClass(/is-error/);
+
+    // Explicit leading '+' coordinates succeed with 5 finite km results
+    await page.fill('#geo-lat', '+14.83442');
+    await page.fill('#geo-lon', '+115.09683');
+    await page.click('#geo-form button[type="submit"]');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(5);
+    await expect(page.locator('#geo-status')).not.toHaveClass(/is-error/);
+    await expect(page.locator('#nearest-list .nearest-item').first()).toContainText('km');
+
+    // Invalid coordinates clear stale nearest list, detail distance, and userLocation
+    await page.fill('#geo-lat', '95');
+    await page.fill('#geo-lon', 'abc');
+    await page.click('#geo-form button[type="submit"]');
+    await expect(page.locator('#geo-status')).toHaveClass(/is-error/);
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(0);
+    await expect(page.locator('#mapa-detail')).not.toContainText('Distancia');
+
+    // Subsequent filter change must NOT resurrect stale nearest results
+    await page.selectOption('#mapa-depto', 'Potosí');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(0);
+    await expect(page.locator('#geo-status')).not.toContainText('Coordenadas:');
+
+    // 1-PAF entity (Aerocambio, codEntidad=2067) shows exact singular Spanish count
+    await page.goto(`${routeUrl('/mapa/')}?entidad=2067`);
+    await waitForRouteReady(page, '/mapa/');
+    await page.fill('#geo-lat', '-16.4957');
+    await page.fill('#geo-lon', '-68.1336');
+    await page.click('#geo-form button[type="submit"]');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(1);
+    await expect(page.locator('#geo-status')).toContainText(
+      '1 punto más cercano calculado entre 1 ubicación visible.',
+    );
+    await expect(page.locator('#geo-status')).not.toContainText('5 puntos');
+
+    monitors.assertClean('Tier 3 mapa coord hardening');
+  });
+
+  test('Mapa responsive canvas ratio, direct canvas hit-testing, zoom/fit controls, secondary nearest, and geolocation', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    for (const vp of [
+      { width: 320, height: 568, clickHit: false },
+      { width: 667, height: 375, clickHit: true },
+      { width: 1440, height: 900, clickHit: true },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto(`${routeUrl('/mapa/')}?entidad=2067`);
+      await waitForRouteReady(page, '/mapa/');
+
+      const metrics = await page.evaluate(() => {
+        const canvas = document.getElementById('mapa-canvas');
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        return {
+          cw: canvas.width / dpr,
+          ch: canvas.height / dpr,
+          rw: rect.width,
+          rh: rect.height,
+        };
+      });
+      expect(Math.abs(metrics.cw - Math.round(metrics.rw))).toBeLessThanOrEqual(1);
+      expect(Math.abs(metrics.ch - Math.round(metrics.rh))).toBeLessThanOrEqual(1);
+
+      if (vp.clickHit) {
+        const canvasLoc = page.locator('#mapa-canvas');
+        await canvasLoc.scrollIntoViewIfNeeded();
+        await canvasLoc.click();
+        await expect(page.locator('#mapa-stage')).toHaveAttribute('data-selected-paf', '11738');
+        await expect(page.locator('#mapa-detail')).toContainText('Aerocambio');
+      }
+    }
+
+    // Zoom-in -> Zoom-out -> Reset -> Fit + secondary nearest item selection
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(routeUrl('/mapa/'));
+    await waitForRouteReady(page, '/mapa/');
+
+    await page.click('[data-map-action="zoom-in"]');
+    const kIn = Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'));
+    expect(kIn).toBeGreaterThan(1);
+
+    await page.click('[data-map-action="zoom-out"]');
+    const kOut = Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'));
+    expect(kOut).toBeLessThan(kIn);
+
+    await page.selectOption('#mapa-depto', 'Tarija');
+    await page.click('[data-map-action="reset"]');
+    expect(Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'))).toBe(1);
+    await page.click('[data-map-action="fit"]');
+    expect(Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'))).toBeGreaterThan(1);
+
+    // Secondary item in #nearest-list switches selection and moves .is-selected
+    await page.selectOption('#mapa-depto', '');
+    await page.locator('[data-city-preset][data-city="La Paz"]').click();
+    const nearestItems = page.locator('#nearest-list .nearest-item');
+    await expect(nearestItems).toHaveCount(5);
+    const secondPaf = await nearestItems.nth(1).getAttribute('data-paf');
+    await nearestItems.nth(1).click();
+    await expect(page.locator('#mapa-stage')).toHaveAttribute('data-selected-paf', secondPaf);
+    await expect(nearestItems.nth(1)).toHaveClass(/is-selected/);
+    await expect(nearestItems.nth(0)).not.toHaveClass(/is-selected/);
+
+    // Geolocation timeout error (code 3) -> clear Spanish notice + focus #geo-lat
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'geolocation', {
+        configurable: true,
+        value: {
+          getCurrentPosition: (_ok, err) => err({ code: 3, message: 'timeout' }),
+        },
+      });
+    });
+    await page.click('#geo-locate-btn');
+    await expect(page.locator('#geo-status')).toContainText('Tiempo de espera agotado');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('geo-lat');
+
+    // Geolocation success callback -> populates inputs, computes 5 nearest with PAF 1518 #1
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'geolocation', {
+        configurable: true,
+        value: {
+          getCurrentPosition: (ok) =>
+            ok({ coords: { latitude: -16.4957, longitude: -68.1336 } }),
+        },
+      });
+    });
+    await page.click('#geo-locate-btn');
+    await expect(page.locator('#geo-status')).toContainText('Mi ubicación:');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(5);
+    expect(await page.locator('#nearest-list .nearest-item').first().getAttribute('data-paf')).toBe('1518');
+    expect(await page.locator('#geo-lat').inputValue()).toContain('-16');
+    expect(await page.locator('#geo-lon').inputValue()).toContain('-68');
+
+    monitors.assertClean('Tier 3 mapa canvas hit-test and geolocation');
+  });
+
+  test('Datos recovers cleanly from transient tab fetch failure without stuck aria-busy or stale rows', async ({ page }) => {
+    const pageErrors = [];
+    const externalRequests = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!ALLOWED_ORIGIN_RE.test(url)) externalRequests.push(url);
+    });
+
+    let entAttempts = 0;
+    await page.route('**/data/entities.json', async (route) => {
+      entAttempts += 1;
+      if (entAttempts === 1) {
+        await route.abort('failed');
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto(routeUrl('/datos/'));
+    await waitForRouteReady(page, '/datos/');
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(50);
+
+    // First click on Entidades tab fails gracefully: 0 pageerror, no aria-busy, 0 stale rows
+    await page.click('#tab-entidades');
+    await expect(page.locator('#datos-status')).toContainText('No se pudo cargar');
+    expect(await page.locator('#datos-tabpanel').getAttribute('aria-busy')).toBeNull();
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+
+    // Second click recovers cleanly with all 344 entity rows
+    await page.click('#tab-entidades');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+    await expect(page.locator('#datos-status')).toContainText('344');
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(344);
+    expect(entAttempts).toBe(2);
+
+    await page.unroute('**/data/entities.json');
+    expect(pageErrors).toEqual([]);
+    expect(externalRequests).toEqual([]);
+  });
+
+  test('Mobile skip-link keeps h1 visible below wrapped sticky header at 390x844 and 320x568', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    for (const vp of [
+      { width: 390, height: 844 },
+      { width: 320, height: 568 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto(routeUrl('/'));
+      await waitForRouteReady(page, '/');
+
+      await page.evaluate(() => window.scrollTo(0, 600));
+      const skipLink = page.locator('a[href="#contenido"]');
+      await skipLink.focus();
+      await skipLink.click();
+
+      const rects = await page.evaluate(() => {
+        const header = document.querySelector('header.site-header').getBoundingClientRect();
+        const h1 = document.getElementById('contenido').getBoundingClientRect();
+        return { headerBottom: header.bottom, h1Top: h1.top };
+      });
+      expect(
+        rects.h1Top,
+        `h1 top (${rects.h1Top}) must clear header bottom (${rects.headerBottom}) at ${vp.width}x${vp.height}`,
+      ).toBeGreaterThanOrEqual(rects.headerBottom - 1);
+    }
+
+    monitors.assertClean('Tier 3 mobile skip-link');
+  });
+
+  test('Entidades syncs .is-highlighted on row click and supports sin-puntos, con-puntos, and #ent-clear', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+    await page.goto(`${routeUrl('/entidades/')}?entidad=16`);
+    await waitForRouteReady(page, '/entidades/');
+
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(1);
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toContainText('Banco Unión');
+
+    // Click Banco Solidario row -> both #ent-detail and tr.is-highlighted update cleanly
+    await page.locator('#ent-table tbody tr', { hasText: 'Banco Solidario' }).first().click();
+    await expect(page.locator('#ent-detail .detail-title')).toContainText('Banco Solidario');
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(1);
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toContainText('Banco Solidario');
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).not.toContainText('Banco Unión');
+
+    // Coverage filters: sin-puntos (62 rows + empty chart note) and con-puntos (282 rows)
+    await page.selectOption('#ent-cobertura', 'sin-puntos');
+    await expect(page.locator('#ent-table tbody tr')).toHaveCount(62);
+    await expect(page.locator('#ent-top-chart')).toContainText(
+      'Sin entidades con puntos físicos para los filtros seleccionados.',
+    );
+
+    await page.selectOption('#ent-cobertura', 'con-puntos');
+    await expect(page.locator('#ent-table tbody tr')).toHaveCount(282);
+
+    // Clear resets all filters, restores 344 rows, clears highlight/detail/URL search
+    await page.click('#ent-clear');
+    await expect(page.locator('#ent-table tbody tr')).toHaveCount(344);
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(0);
+    await expect(page.locator('#ent-detail')).toContainText(
+      'Haga clic en cualquier entidad del listado',
+    );
+    expect(await page.evaluate(() => window.location.search)).toBe('');
+
+    monitors.assertClean('Tier 3 entidades row highlight and filters');
+  });
+
+  test('Global search / shortcut, editable target guard, backdrop light-dismiss, and close button', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+    await page.goto(routeUrl('/'));
+    await waitForRouteReady(page, '/');
+
+    const dialog = page.locator('#editorial-search-dialog');
+
+    // '/' opens search dialog when focus is not in an editable field
+    await page.keyboard.press('/');
+    await expect(dialog).toBeVisible();
+
+    // Clicking outside the dialog box (backdrop) dismisses it
+    await page.mouse.click(10, 10);
+    await expect(dialog).toBeHidden();
+
+    // Reopen via '/' and dismiss via [data-search-close]
+    await page.keyboard.press('/');
+    await expect(dialog).toBeVisible();
+    await page.click('[data-search-close]');
+    await expect(dialog).toBeHidden();
+
+    // Typing '/' inside an editable input on /directorio/ must NOT open the modal
+    await page.goto(routeUrl('/directorio/'));
+    await waitForRouteReady(page, '/directorio/');
+    await page.locator('#dir-texto').focus();
+    await page.keyboard.type('/');
+    await expect(dialog).toBeHidden();
+    expect(await page.locator('#dir-texto').inputValue()).toBe('/');
+
+    monitors.assertClean('Tier 3 global search shortcuts and dismiss');
+  });
 });
 
 // ============================================================================
