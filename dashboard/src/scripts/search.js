@@ -229,6 +229,9 @@ export function initSearchDialog() {
         closeDialog();
         window.location.assign(targetHref);
       }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeDialog();
     }
   });
 

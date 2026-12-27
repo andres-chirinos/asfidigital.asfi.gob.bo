@@ -1,0 +1,207 @@
+---
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import { CITY_PRESETS } from '../../data/catalog.js';
+---
+
+<EditorialLayout
+  title="Mapa"
+  activeRoute="/mapa/"
+  description="Mapa vectorial interactivo sin conexión de los puntos de atención financiera en Bolivia con buscador de cercanos."
+>
+  <PageHeader
+    eyebrow="Bolivia · Puntos de atención"
+    title="Mapa"
+    subtitle="Explore 11.807 puntos ubicados en Bolivia sin conexión y encuentre los más cercanos a su posición o coordenadas."
+    source="ASFI Digital (2011–2026)"
+  />
+
+  <section class="card controls-card" aria-labelledby="mapa-filtros-title">
+    <div class="card-header">
+      <h2 id="mapa-filtros-title">Filtros</h2>
+      <p id="mapa-status" class="controls-status" role="status" aria-live="polite">
+        Cargando ubicaciones...
+      </p>
+    </div>
+
+    <search aria-label="Filtros del mapa" class="controls-bar">
+      <div class="control-group">
+        <label for="mapa-depto">Departamento</label>
+        <select id="mapa-depto" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group is-wide">
+        <label for="mapa-entidad">Entidad</label>
+        <select id="mapa-entidad" class="editorial-select">
+          <option value="">Todas</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="mapa-grupo">Grupo</label>
+        <select id="mapa-grupo" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="mapa-tipo">Tipo</label>
+        <select id="mapa-tipo" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group is-wide">
+        <label for="mapa-texto">Buscar</label>
+        <input
+          id="mapa-texto"
+          class="editorial-input"
+          type="search"
+          placeholder="Entidad, sigla, dirección o teléfono..."
+          autocomplete="off"
+        />
+      </div>
+
+      <label class="control-check" for="mapa-activos">
+        <input id="mapa-activos" type="checkbox" checked />
+        <span>Solo activos</span>
+      </label>
+
+      <button type="button" id="mapa-clear" class="editorial-btn">Limpiar</button>
+    </search>
+  </section>
+
+  <div class="editorial-grid">
+    <section class="card span-8" aria-labelledby="mapa-ubicaciones-title">
+      <div class="card-header">
+        <h2 id="mapa-ubicaciones-title">Ubicaciones</h2>
+        <p class="card-subtitle">Arrastre para desplazar, use la rueda o los botones para acercar</p>
+      </div>
+
+      <div
+        id="mapa-stage"
+        class="map-stage"
+        aria-busy="true"
+        data-visible-count="0"
+        data-zoom-k="1"
+        data-selected-paf=""
+      >
+        <canvas
+          id="mapa-canvas"
+          class="map-stage-canvas"
+          aria-label="Mapa vectorial interactivo de puntos de atención financiera en Bolivia"
+        ></canvas>
+
+        <div class="map-toolbar" role="toolbar" aria-label="Controles del mapa">
+          <button type="button" class="map-tool-btn" data-map-action="zoom-in" aria-label="Acercar mapa">
+            +
+          </button>
+          <button type="button" class="map-tool-btn" data-map-action="zoom-out" aria-label="Alejar mapa">
+            −
+          </button>
+          <button type="button" class="map-tool-btn" data-map-action="fit" aria-label="Centrar mapa en filtros">
+            Centrar
+          </button>
+          <button type="button" class="map-tool-btn" data-map-action="reset" aria-label="Reiniciar vista nacional">
+            Reiniciar
+          </button>
+        </div>
+
+        <div id="mapa-tooltip" class="map-tooltip" hidden></div>
+      </div>
+
+      <div id="mapa-legend" class="map-legend" aria-label="Grupos de atención"></div>
+
+      <p class="card-footer-note">
+        <span>11.807 puntos con ubicación verificada en Bolivia.</span>
+      </p>
+    </section>
+
+    <div class="span-4 stack-col">
+      <section class="card" aria-labelledby="mapa-detalle-title">
+        <div class="card-header">
+          <h2 id="mapa-detalle-title">Detalle</h2>
+          <p class="card-subtitle">Ficha del punto seleccionado</p>
+        </div>
+        <div id="mapa-detail">
+          <p class="card-note">
+            Seleccione un punto en el mapa o en la lista de cercanos para ver su ficha completa.
+          </p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="mapa-cercanos-title">
+        <div class="card-header">
+          <h2 id="mapa-cercanos-title">Cercanos</h2>
+          <p class="card-subtitle">Los 5 puntos más próximos según filtros activos</p>
+        </div>
+
+        <button type="button" id="geo-locate-btn" class="editorial-btn is-primary" style="width: 100%;">
+          Usar mi ubicación
+        </button>
+
+        <form id="geo-form" novalidate>
+          <div class="geo-form-grid">
+            <div class="control-group">
+              <label for="geo-lat">Latitud</label>
+              <input
+                id="geo-lat"
+                name="lat"
+                class="editorial-input"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="-16,4957"
+              />
+            </div>
+            <div class="control-group">
+              <label for="geo-lon">Longitud</label>
+              <input
+                id="geo-lon"
+                name="lon"
+                class="editorial-input"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="-68,1336"
+              />
+            </div>
+          </div>
+          <button type="submit" id="geo-submit-btn" class="editorial-btn" style="width: 100%;">
+            Buscar cercanos
+          </button>
+        </form>
+
+        <div class="geo-presets" aria-label="Ciudades de referencia">
+          {CITY_PRESETS.map((city) => (
+            <button
+              type="button"
+              class="editorial-btn is-compact"
+              data-city-preset
+              data-lat={String(city.lat)}
+              data-lon={String(city.lon)}
+              data-city={city.label}
+            >
+              {city.label}
+            </button>
+          ))}
+        </div>
+
+        <p id="geo-status" class="geo-status" role="status" aria-live="polite">
+          Use su ubicación o ingrese coordenadas para calcular distancias exactas.
+        </p>
+
+        <ol id="nearest-list" class="nearest-list" aria-label="Puntos más cercanos"></ol>
+      </section>
+    </div>
+  </div>
+</EditorialLayout>
+
+<script>
+  import { mountMapa } from '../../ojs/mapa.ojs.js';
+  mountMapa();
+</script>

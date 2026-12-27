@@ -1,0 +1,124 @@
+---
+import EditorialLayout from '../layouts/EditorialLayout.astro';
+import PageHeader from '../components/PageHeader.astro';
+import KpiStrip from '../components/KpiStrip.astro';
+import fs from 'node:fs';
+import path from 'node:path';
+
+let summary = null;
+try {
+  const summaryPath = path.resolve(process.cwd(), 'public/data/summary.json');
+  summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+} catch {
+  summary = null;
+}
+
+const fmtInt = (n: number | undefined, fallback: string) =>
+  typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('es-BO') : fallback;
+const fmtPct = (n: number | undefined, fallback: string) =>
+  typeof n === 'number' && Number.isFinite(n)
+    ? `${n.toLocaleString('es-BO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
+    : fallback;
+
+const kpis = summary?.kpis;
+const kpiItems = [
+  {
+    id: 'kpi-total-pafs',
+    label: 'Puntos de atención',
+    value: fmtInt(kpis?.totalPafs, '11.814'),
+    note: `${fmtInt(kpis?.mappablePafs, '11.807')} con ubicación en mapa`,
+    tone: 'accent' as const,
+  },
+  {
+    id: 'kpi-total-entities',
+    label: 'Entidades supervisadas',
+    value: fmtInt(kpis?.totalEntities, '344'),
+    note: `${fmtInt(kpis?.entitiesWithPafs, '282')} con presencia física`,
+  },
+  {
+    id: 'kpi-departments',
+    label: 'Departamentos',
+    value: fmtInt(kpis?.departments, '9'),
+    note: 'Cobertura en todo el país',
+  },
+  {
+    id: 'kpi-atms',
+    label: 'Cajeros automáticos',
+    value: fmtInt(kpis?.atms, '3.961'),
+    note: `${fmtPct(kpis?.atmSharePct, '33,5%')} del total nacional`,
+    tone: 'danger' as const,
+  },
+];
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+---
+
+<EditorialLayout
+  title="Resumen"
+  activeRoute="/"
+  description="Panorama nacional de entidades financieras supervisadas y puntos de atención en Bolivia."
+>
+  <PageHeader
+    eyebrow="Bolivia · Red financiera"
+    title="Resumen"
+    subtitle="Distribución nacional de puntos de atención financiera, cajeros automáticos y entidades supervisadas por ASFI."
+    source={`ASFI Digital (${summary?.dateRange?.label || '2011–2026'})`}
+  />
+
+  <KpiStrip items={kpiItems} ariaLabel="Indicadores nacionales" />
+
+  <div class="editorial-grid">
+    <section class="card span-6" aria-labelledby="sec-territorio">
+      <div class="card-header">
+        <h2 id="sec-territorio">Territorio</h2>
+        <p class="card-subtitle">Seleccione un departamento para explorar sus ubicaciones</p>
+      </div>
+      <div id="overview-choropleth" class="ojs-chart" aria-busy="true"></div>
+      <p class="card-footer-note">
+        <span>Los 9 departamentos según total de puntos registrados.</span>
+        <a href={`${base}mapa/`}>Abrir mapa completo →</a>
+      </p>
+    </section>
+
+    <section class="card span-6" aria-labelledby="sec-departamentos">
+      <div class="card-header">
+        <h2 id="sec-departamentos">Departamentos</h2>
+        <p class="card-subtitle">Total de puntos de atención por departamento</p>
+      </div>
+      <div id="overview-dept-bars" class="ojs-chart" aria-busy="true"></div>
+      <p class="card-footer-note">
+        <span>Haga clic en un departamento en el mapa para filtrar sus puntos.</span>
+      </p>
+    </section>
+
+    <section class="card span-6 deferred-section" aria-labelledby="sec-distribucion">
+      <div class="card-header">
+        <h2 id="sec-distribucion">Distribución</h2>
+        <p class="card-subtitle">Modalidades operativas de puntos de atención</p>
+      </div>
+      <div id="overview-group-bars" class="ojs-chart" aria-busy="true"></div>
+      <p class="card-footer-note">
+        <span>7 grupos operativos consolidados en el registro vigente.</span>
+        <a href={`${base}directorio/`}>Explorar directorio →</a>
+      </p>
+    </section>
+
+    <section class="card span-6 deferred-section" aria-labelledby="sec-entidades">
+      <div class="card-header">
+        <h2 id="sec-entidades">Entidades</h2>
+        <p class="card-subtitle">Principales entidades por cantidad de puntos</p>
+      </div>
+      <div id="overview-top-entities" aria-busy="true"></div>
+      <p class="card-footer-note">
+        <span>Las 10 mayores redes de atención financiera del país.</span>
+        <a href={`${base}entidades/`}>Ver las 344 entidades →</a>
+      </p>
+    </section>
+  </div>
+</EditorialLayout>
+
+<script>
+  import { mountOverview } from '../ojs/overview.ojs.js';
+  mountOverview();
+</script>
