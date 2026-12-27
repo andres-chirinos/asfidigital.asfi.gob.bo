@@ -119,18 +119,18 @@ export function mountEntidades() {
       detailEl.appendChild(pills);
     }
 
-    const actions = document.createElement('div');
-    actions.className = 'detail-actions';
-
-    const dirLink = document.createElement('a');
-    dirLink.className = 'editorial-btn is-primary is-compact';
-    dirLink.href = resolveAppHref(
-      `directorio/?entidad=${encodeURIComponent(String(entity.codEntidad))}`,
-    );
-    dirLink.textContent = 'Ver puntos en directorio →';
-    actions.appendChild(dirLink);
-
     if (entity.pafCount > 0) {
+      const actions = document.createElement('div');
+      actions.className = 'detail-actions';
+
+      const dirLink = document.createElement('a');
+      dirLink.className = 'editorial-btn is-primary is-compact';
+      dirLink.href = resolveAppHref(
+        `directorio/?entidad=${encodeURIComponent(String(entity.codEntidad))}`,
+      );
+      dirLink.textContent = 'Ver puntos en directorio →';
+      actions.appendChild(dirLink);
+
       const mapLink = document.createElement('a');
       mapLink.className = 'editorial-btn is-compact';
       mapLink.href = resolveAppHref(
@@ -138,9 +138,14 @@ export function mountEntidades() {
       );
       mapLink.textContent = 'Ver en mapa →';
       actions.appendChild(mapLink);
-    }
 
-    detailEl.appendChild(actions);
+      detailEl.appendChild(actions);
+    } else {
+      const note = document.createElement('p');
+      note.className = 'card-note';
+      note.textContent = 'Sin puntos de atención registrados.';
+      detailEl.appendChild(note);
+    }
   }
 
   function renderTopChart(filtered) {

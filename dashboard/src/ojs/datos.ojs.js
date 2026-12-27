@@ -113,6 +113,7 @@ export function mountDatos() {
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   let manifest = null;
   let activeSlug = 'puntos';
+  let renderSeq = 0;
   const cache = new Map();
 
   async function loadDatasetRows(slug) {
@@ -239,6 +240,7 @@ export function mountDatos() {
   }
 
   async function renderActiveTab() {
+    const seq = ++renderSeq;
     const ds = (manifest?.datasets || []).find((d) => d.slug === activeSlug) || manifest?.datasets?.[0];
     if (!ds) return;
 
@@ -256,6 +258,7 @@ export function mountDatos() {
 
     tabpanel.setAttribute('aria-busy', 'true');
     const allRows = await loadDatasetRows(ds.slug);
+    if (seq !== renderSeq) return;
     const rawQuery = filterInput.value.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
     const rawTokens = rawQuery ? rawQuery.split(' ') : [];
     const queryTerms = rawTokens
@@ -346,7 +349,7 @@ export function mountDatos() {
     manifest = await res.json();
 
     const params = new URLSearchParams(window.location.search);
-    const tabla = params.get('tabla');
+    const tabla = normalizeSpanish(params.get('tabla'));
     if (tabla && ['puntos', 'entidades', 'tipos'].includes(tabla)) {
       activeSlug = tabla;
     }

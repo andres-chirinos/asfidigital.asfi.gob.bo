@@ -1006,6 +1006,166 @@ test.describe('Tier 3 — Interactive Features', () => {
 
     monitors.assertClean('Tier 3 datos search relevance');
   });
+
+  test('Entidades zero-PAF detail card omits broken directory link while PAF-having entity retains it', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    // Zero-PAF entity (codEntidad=2896: FONDO DE GARANTÍA SPROD BANCO UNIÓN S.A., 0 puntos)
+    await page.goto(`${routeUrl('/entidades/')}?entidad=2896`);
+    await waitForRouteReady(page, '/entidades/');
+
+    const detail = page.locator('#ent-detail');
+    await expect(detail.locator('.detail-title')).toContainText('FONDO DE GARANTÍA SPROD BANCO UNIÓN S.A.');
+    await expect(detail.locator('a[href*="directorio/?entidad="]')).toHaveCount(0);
+    await expect(detail.locator('a[href*="mapa/?entidad="]')).toHaveCount(0);
+    await expect(detail).toContainText('Sin puntos de atención registrados.');
+    expect(await getVisibleSingleWordViolations(page)).toEqual([]);
+    expect(scanForbidden(await detail.innerText())).toEqual([]);
+
+    // PAF-having entity (codEntidad=16: Banco Unión S.A., 997 puntos) retains both links
+    await page.goto(`${routeUrl('/entidades/')}?entidad=16`);
+    await waitForRouteReady(page, '/entidades/');
+
+    await expect(detail.locator('.detail-title')).toContainText('Banco Unión S.A.');
+    await expect(detail.locator('a[href*="directorio/?entidad=16"]')).toHaveCount(1);
+    await expect(detail.locator('a[href*="mapa/?entidad=16"]')).toHaveCount(1);
+
+    monitors.assertClean('Tier 3 zero-PAF entity detail');
+  });
+
+  test('Directorio and Mapa handle unmatched ?entidad= cleanly and match sigla or whitespace-trimmed IDs', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    // Directorio unmatched entity -> 0 rows + clear notice; Limpiar restores full dataset
+    await page.goto(`${routeUrl('/directorio/')}?entidad=999999`);
+    await page.waitForLoadState('load');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+    await expect(page.locator('#dir-status')).toContainText(
+      'No se encontraron puntos para la entidad consultada.',
+    );
+    await expect(page.locator('#dir-table tbody tr')).toHaveCount(1);
+    await expect(page.locator('#dir-table tbody tr').first()).toContainText(
+      'Sin resultados para los filtros seleccionados.',
+    );
+    expect(scanForbidden(await page.evaluate(() => document.body.innerText))).toEqual([]);
+
+    await page.click('#dir-clear');
+    await expect(page.locator('#dir-status')).toContainText('11.814 de 11.814');
+    await expect(page.locator('#dir-table tbody tr')).toHaveCount(50);
+
+    // Mapa unmatched entity -> 0 visible points + clear notice; Limpiar restores full 11,807 points
+    await page.goto(`${routeUrl('/mapa/')}?entidad=999999`);
+    await page.waitForLoadState('load');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('0');
+    await expect(page.locator('#mapa-status')).toContainText(
+      'No se encontraron puntos para la entidad consultada.',
+    );
+    expect(scanForbidden(await page.evaluate(() => document.body.innerText))).toEqual([]);
+
+    await page.click('#mapa-clear');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('11807');
+
+    // Directorio sigla match (?entidad=BUN) and whitespace-trimmed ID (?entidad=%2016%20)
+    await page.goto(`${routeUrl('/directorio/')}?entidad=BUN`);
+    await waitForRouteReady(page, '/directorio/');
+    expect(await page.locator('#dir-entidad').inputValue()).toBe('16');
+    await expect(page.locator('#dir-status')).toContainText('997 de 11.814');
+
+    await page.goto(`${routeUrl('/directorio/')}?entidad=%2016%20`);
+    await waitForRouteReady(page, '/directorio/');
+    expect(await page.locator('#dir-entidad').inputValue()).toBe('16');
+    await expect(page.locator('#dir-status')).toContainText('997 de 11.814');
+
+    // Mapa sigla match (?entidad=BUN) and whitespace-trimmed ID (?entidad=%2016%20)
+    await page.goto(`${routeUrl('/mapa/')}?entidad=BUN`);
+    await waitForRouteReady(page, '/mapa/');
+    expect(await page.locator('#mapa-entidad').inputValue()).toBe('16');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('997');
+
+    await page.goto(`${routeUrl('/mapa/')}?entidad=%2016%20`);
+    await waitForRouteReady(page, '/mapa/');
+    expect(await page.locator('#mapa-entidad').inputValue()).toBe('16');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('997');
+
+    monitors.assertClean('Tier 3 entidad query matching');
+  });
+
+  test('Search dialog routes zero-PAF subtipo to /datos/?tabla=tipos and /datos/?tabla=Tipos works case-insensitively', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    await page.goto(routeUrl('/'));
+    await waitForRouteReady(page, '/');
+
+    await page.keyboard.press('Control+k');
+    const dialog = page.locator('#editorial-search-dialog');
+    await expect(dialog).toBeVisible();
+
+    await page.fill('#editorial-search-input', 'Oficina Ferial Temporal');
+    const subtipoLink = page
+      .locator('#editorial-search-results .search-result-link', { hasText: 'Oficina Ferial Temporal' })
+      .first();
+    await expect(subtipoLink).toBeVisible();
+    const href = await subtipoLink.getAttribute('href');
+    expect(href).toMatch(/datos\/\?tabla=tipos$/);
+    expect(href).not.toContain('directorio/?tipo=');
+
+    await Promise.all([
+      page.waitForURL(/\/datos\/\?tabla=tipos$/),
+      subtipoLink.click(),
+    ]);
+    await waitForRouteReady(page, '/datos/');
+    await expect(page.locator('#tab-tipos')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(31);
+
+    // Mixed-case ?tabla=Tipos activates the Tipos tab directly
+    await page.goto(`${routeUrl('/datos/')}?tabla=Tipos`);
+    await waitForRouteReady(page, '/datos/');
+    await expect(page.locator('#tab-tipos')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(31);
+
+    monitors.assertClean('Tier 3 zero-PAF subtipo & case-insensitive tabla');
+  });
+
+  test('Datos rapid tab switching (Puntos -> Tipos) settles cleanly on Tipos without stale overwrite', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    // Delay directory.json so the initial Puntos fetch resolves after switching to Tipos
+    await page.route('**/data/directory.json', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await route.continue();
+    });
+
+    await page.goto(routeUrl('/datos/'));
+    await page.waitForFunction(() => document.querySelectorAll('#datos-downloads-list a[download]').length === 7);
+
+    // Immediately switch from Puntos -> Tipos while directory.json is still in flight
+    await page.click('#tab-tipos');
+    await expect(page.locator('#tab-tipos')).toHaveAttribute('aria-selected', 'true');
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('[aria-busy="true"]').length === 0 &&
+        document.querySelectorAll('#datos-tabpanel tbody tr').length === 31,
+    );
+
+    // Wait past the delayed directory.json completion to ensure stale fetch does not overwrite Tipos
+    await page.waitForTimeout(450);
+    await expect(page.locator('#tab-tipos')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#datos-status')).toContainText('Mostrando 31 de 31 registros en Tipos');
+    await expect(page.locator('#datos-tabpanel tbody tr')).toHaveCount(31);
+
+    // Switching back to Puntos still loads cleanly
+    await page.click('#tab-puntos');
+    await expect(page.locator('#tab-puntos')).toHaveAttribute('aria-selected', 'true');
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('[aria-busy="true"]').length === 0 &&
+        document.querySelectorAll('#datos-tabpanel tbody tr').length === 50,
+    );
+
+    await page.unroute('**/data/directory.json');
+    monitors.assertClean('Tier 3 datos rapid tab switch');
+  });
 });
 
 // ============================================================================

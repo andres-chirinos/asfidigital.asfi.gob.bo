@@ -111,6 +111,13 @@ function round5(v) {
   return Number.isFinite(n) ? Math.round(n * 1e5) / 1e5 : 0;
 }
 
+function formatIntEs(value) {
+  const n = Math.trunc(Number(value));
+  if (!Number.isFinite(n)) return '0';
+  const sign = n < 0 ? '-' : '';
+  return `${sign}${Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+}
+
 function writeJson(fileName, data) {
   const dest = path.join(PUBLIC_DATA_DIR, fileName);
   fs.writeFileSync(dest, JSON.stringify(data), 'utf8');
@@ -543,21 +550,21 @@ function main() {
     {
       kind: 'Sección',
       label: 'Mapa',
-      detail: 'Ubicación sin conexión de 11.807 puntos y buscador de cercanos',
+      detail: `Ubicación sin conexión de ${formatIntEs(mappableCount)} puntos y buscador de cercanos`,
       href: 'mapa/',
       keywords: 'mapa ubicaciones cercanos coordenadas cajeros agencias',
     },
     {
       kind: 'Sección',
       label: 'Entidades',
-      detail: 'Catálogo de 344 entidades financieras supervisadas y 18 categorías',
+      detail: `Catálogo de ${formatIntEs(entitiesList.length)} entidades financieras supervisadas y ${formatIntEs(entityTypesList.length)} categorías`,
       href: 'entidades/',
       keywords: 'entidades bancos cooperativas casas de cambio tipos',
     },
     {
       kind: 'Sección',
       label: 'Directorio',
-      detail: 'Tabla filtrable de 11.814 puntos con dirección, teléfono y horarios',
+      detail: `Tabla filtrable de ${formatIntEs(puntosRaw.length)} puntos con dirección, teléfono y horarios`,
       href: 'directorio/',
       keywords: 'directorio direcciones telefonos horarios sucursales oficinas',
     },
@@ -574,7 +581,7 @@ function main() {
     searchEntries.push({
       kind: 'Departamento',
       label: d.departamento,
-      detail: `${d.total.toLocaleString('es-BO')} puntos · Capital: ${d.capital || d.departamento}`,
+      detail: `${formatIntEs(d.total)} puntos · Capital: ${d.capital || d.departamento}`,
       href: `mapa/?depto=${encodeURIComponent(d.departamento)}`,
       keywords: normalizeSpanish(`${d.departamento} ${d.capital} departamento`),
     });
@@ -584,7 +591,7 @@ function main() {
     const pafText =
       e.pafCount === 1
         ? '1 punto de atención'
-        : `${e.pafCount.toLocaleString('es-BO')} puntos de atención`;
+        : `${formatIntEs(e.pafCount)} puntos de atención`;
     searchEntries.push({
       kind: 'Entidad',
       label: e.razonSocial,
@@ -598,7 +605,7 @@ function main() {
     searchEntries.push({
       kind: 'Tipo',
       label: t.nombre,
-      detail: `${t.entities.toLocaleString('es-BO')} entidades · ${t.pafs.toLocaleString('es-BO')} puntos`,
+      detail: `${formatIntEs(t.entities)} entidades · ${formatIntEs(t.pafs)} puntos`,
       href: `entidades/?tipo=${encodeURIComponent(t.nombre)}`,
       keywords: normalizeSpanish(`${t.nombre} categoria entidad`),
     });
@@ -608,7 +615,7 @@ function main() {
     searchEntries.push({
       kind: 'Grupo',
       label: g.grupo,
-      detail: `${g.total.toLocaleString('es-BO')} puntos de atención`,
+      detail: `${formatIntEs(g.total)} puntos de atención`,
       href: `mapa/?grupo=${encodeURIComponent(g.grupo)}`,
       keywords: normalizeSpanish(`${g.grupo} grupo punto`),
     });
@@ -618,8 +625,11 @@ function main() {
     searchEntries.push({
       kind: 'Subtipo',
       label: tp.nombre,
-      detail: `${tp.grupo} · ${tp.total.toLocaleString('es-BO')} puntos`,
-      href: `directorio/?tipo=${encodeURIComponent(tp.nombre)}`,
+      detail: `${tp.grupo} · ${formatIntEs(tp.total)} puntos`,
+      href:
+        tp.total > 0
+          ? `directorio/?tipo=${encodeURIComponent(tp.nombre)}`
+          : 'datos/?tabla=tipos',
       keywords: normalizeSpanish(`${tp.nombre} ${tp.grupo} ${tp.descripcion}`),
     });
   }

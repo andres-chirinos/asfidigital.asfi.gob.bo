@@ -58,6 +58,7 @@ export function initSearchDialog() {
         return entries;
       })
       .catch(() => {
+        loadingPromise = null;
         statusEl.textContent = 'No se pudo cargar el índice de búsqueda.';
         return [];
       });

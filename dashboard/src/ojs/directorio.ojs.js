@@ -38,6 +38,7 @@ export function mountDirectorio() {
 
   let allRows = [];
   let highlightPafId = null;
+  let unmatchedEntidadParam = null;
 
   function populateSelect(selectEl, options, defaultLabel, currentValue = '') {
     selectEl.innerHTML = '';
@@ -55,6 +56,8 @@ export function mountDirectorio() {
       } else {
         o.value = opt.value;
         o.textContent = opt.label;
+        if (opt.name !== undefined) o.dataset.name = opt.name;
+        if (opt.sigla !== undefined) o.dataset.sigla = opt.sigla;
       }
       if (o.value === currentValue) matched = true;
       selectEl.appendChild(o);
@@ -73,6 +76,8 @@ export function mountDirectorio() {
         entityMap.set(r.codigoEntidad, {
           value: String(r.codigoEntidad),
           label: `${r.entidad} (${r.sigla})`,
+          name: r.entidad,
+          sigla: r.sigla,
           sortName: r.entidad,
         });
       }
@@ -100,17 +105,21 @@ export function mountDirectorio() {
     const query = normalizeSpanish(textoInput.value);
     const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
-    const filtered = allRows.filter((r) => {
-      if (depto && r.departamento !== depto) return false;
-      if (entidad && String(r.codigoEntidad) !== entidad) return false;
-      if (grupo && r.grupo !== grupo) return false;
-      if (tipo && r.tipo !== tipo) return false;
-      if (onlyActive && !r.activo) return false;
-      if (tokens.length && !tokens.every((tok) => r._search.includes(tok))) return false;
-      return true;
-    });
+    const filtered = unmatchedEntidadParam
+      ? []
+      : allRows.filter((r) => {
+          if (depto && r.departamento !== depto) return false;
+          if (entidad && String(r.codigoEntidad) !== entidad) return false;
+          if (grupo && r.grupo !== grupo) return false;
+          if (tipo && r.tipo !== tipo) return false;
+          if (onlyActive && !r.activo) return false;
+          if (tokens.length && !tokens.every((tok) => r._search.includes(tok))) return false;
+          return true;
+        });
 
-    statusEl.textContent = `${fmtInt(filtered.length)} de ${fmtInt(allRows.length)} puntos de atención`;
+    statusEl.textContent = unmatchedEntidadParam
+      ? 'No se encontraron puntos para la entidad consultada.'
+      : `${fmtInt(filtered.length)} de ${fmtInt(allRows.length)} puntos de atención`;
 
     renderEditorialTable(tableEl, {
       rows: filtered,
@@ -246,28 +255,55 @@ export function mountDirectorio() {
 
     if (paramDepto) {
       const target = normalizeSpanish(paramDepto);
-      const opt = [...deptoSel.options].find((o) => normalizeSpanish(o.value) === target);
-      if (opt) deptoSel.value = opt.value;
+      if (target) {
+        const opt = [...deptoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === target,
+        );
+        if (opt) deptoSel.value = opt.value;
+      }
     }
     if (paramGrupo) {
       const target = normalizeSpanish(paramGrupo);
-      const opt = [...grupoSel.options].find((o) => normalizeSpanish(o.value) === target);
-      if (opt) grupoSel.value = opt.value;
+      if (target) {
+        const opt = [...grupoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === target,
+        );
+        if (opt) grupoSel.value = opt.value;
+      }
     }
 
     updateCascadingOptions();
 
-    if (paramEntidad) {
-      const target = normalizeSpanish(paramEntidad);
-      const opt = [...entidadSel.options].find(
-        (o) => o.value === paramEntidad || normalizeSpanish(o.textContent) === target,
-      );
-      if (opt) entidadSel.value = opt.value;
+    const trimmedEntidad = paramEntidad ? paramEntidad.trim() : '';
+    if (trimmedEntidad) {
+      const target = normalizeSpanish(trimmedEntidad);
+      const opts = [...entidadSel.options].filter((o) => o.value !== '');
+      const opt =
+        opts.find((o) => o.value === trimmedEntidad) ||
+        (target
+          ? opts.find(
+              (o) =>
+                (o.dataset.name && normalizeSpanish(o.dataset.name) === target) ||
+                (o.dataset.sigla && normalizeSpanish(o.dataset.sigla) === target) ||
+                normalizeSpanish(o.textContent) === target,
+            )
+          : null);
+      if (opt) {
+        entidadSel.value = opt.value;
+        unmatchedEntidadParam = null;
+      } else {
+        entidadSel.value = '';
+        unmatchedEntidadParam = trimmedEntidad;
+      }
     }
     if (paramTipo) {
       const target = normalizeSpanish(paramTipo);
-      const opt = [...tipoSel.options].find((o) => normalizeSpanish(o.value) === target);
-      if (opt) tipoSel.value = opt.value;
+      if (target) {
+        const opt = [...tipoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === target,
+        );
+        if (opt) tipoSel.value = opt.value;
+      }
     }
     if (paramQ) {
       textoInput.value = paramQ;
@@ -281,17 +317,20 @@ export function mountDirectorio() {
 
     const onManualFilterChange = () => {
       highlightPafId = null;
+      unmatchedEntidadParam = null;
       applyFilters();
     };
 
     deptoSel.addEventListener('change', () => {
       highlightPafId = null;
+      unmatchedEntidadParam = null;
       updateCascadingOptions();
       applyFilters();
     });
     entidadSel.addEventListener('change', onManualFilterChange);
     grupoSel.addEventListener('change', () => {
       highlightPafId = null;
+      unmatchedEntidadParam = null;
       updateCascadingOptions();
       applyFilters();
     });
@@ -312,6 +351,7 @@ export function mountDirectorio() {
       textoInput.value = '';
       activosCheck.checked = true;
       highlightPafId = null;
+      unmatchedEntidadParam = null;
       updateCascadingOptions();
       applyFilters();
       window.history.replaceState({}, '', window.location.pathname);

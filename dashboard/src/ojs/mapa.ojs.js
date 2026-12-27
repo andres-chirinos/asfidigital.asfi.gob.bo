@@ -70,6 +70,7 @@ export function mountMapa() {
   let hoveredPoint = null;
   let userLocation = null; // { lat, lon, px, py, label }
   let nearestResults = [];
+  let unmatchedEntidadParam = null;
 
   let width = 760;
   let height = 560;
@@ -112,6 +113,8 @@ export function mountMapa() {
       } else {
         o.value = opt.value;
         o.textContent = opt.label;
+        if (opt.name !== undefined) o.dataset.name = opt.name;
+        if (opt.sigla !== undefined) o.dataset.sigla = opt.sigla;
       }
       if (o.value === prev) matched = true;
       selectEl.appendChild(o);
@@ -130,6 +133,8 @@ export function mountMapa() {
         entityMap.set(pt.codigoEntidad, {
           value: String(pt.codigoEntidad),
           label: `${pt.entidad} (${pt.sigla})`,
+          name: pt.entidad,
+          sigla: pt.sigla,
           sortName: pt.entidad,
         });
       }
@@ -608,18 +613,22 @@ export function mountMapa() {
     const query = normalizeSpanish(textoInput.value);
     const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
 
-    filteredPoints = allPoints.filter((pt) => {
-      if (depto && pt.departamento !== depto) return false;
-      if (entidad && String(pt.codigoEntidad) !== entidad) return false;
-      if (grupo && pt.grupo !== grupo) return false;
-      if (tipo && pt.tipo !== tipo) return false;
-      if (onlyActive && !pt.estado) return false;
-      if (tokens.length && !tokens.every((tok) => pt._search.includes(tok))) return false;
-      return true;
-    });
+    filteredPoints = unmatchedEntidadParam
+      ? []
+      : allPoints.filter((pt) => {
+          if (depto && pt.departamento !== depto) return false;
+          if (entidad && String(pt.codigoEntidad) !== entidad) return false;
+          if (grupo && pt.grupo !== grupo) return false;
+          if (tipo && pt.tipo !== tipo) return false;
+          if (onlyActive && !pt.estado) return false;
+          if (tokens.length && !tokens.every((tok) => pt._search.includes(tok))) return false;
+          return true;
+        });
 
     stage.dataset.visibleCount = String(filteredPoints.length);
-    statusEl.textContent = `Mostrando ${fmtInt(filteredPoints.length)} de ${fmtInt(allPoints.length)} puntos ubicados en Bolivia`;
+    statusEl.textContent = unmatchedEntidadParam
+      ? 'No se encontraron puntos para la entidad consultada.'
+      : `Mostrando ${fmtInt(filteredPoints.length)} de ${fmtInt(allPoints.length)} puntos ubicados en Bolivia`;
 
     if (selectedPoint && !filteredPoints.includes(selectedPoint)) {
       selectedPoint = null;
@@ -728,31 +737,39 @@ export function mountMapa() {
     });
 
     deptoSel.addEventListener('change', () => {
+      unmatchedEntidadParam = null;
       updateCascadingOptions();
       applyFilters({ autoFit: true });
     });
 
     entidadSel.addEventListener('change', () => {
+      unmatchedEntidadParam = null;
       applyFilters({ autoFit: true });
     });
 
     grupoSel.addEventListener('change', () => {
+      unmatchedEntidadParam = null;
       updateCascadingOptions();
       applyFilters({ autoFit: false });
     });
 
     tipoSel.addEventListener('change', () => {
+      unmatchedEntidadParam = null;
       applyFilters({ autoFit: false });
     });
 
     activosCheck.addEventListener('change', () => {
+      unmatchedEntidadParam = null;
       applyFilters({ autoFit: false });
     });
 
     let searchDebounce = null;
     textoInput.addEventListener('input', () => {
       clearTimeout(searchDebounce);
-      searchDebounce = setTimeout(() => applyFilters({ autoFit: false }), 120);
+      searchDebounce = setTimeout(() => {
+        unmatchedEntidadParam = null;
+        applyFilters({ autoFit: false });
+      }, 120);
     });
 
     textoInput.addEventListener('keydown', (event) => {
@@ -768,6 +785,7 @@ export function mountMapa() {
       tipoSel.value = '';
       textoInput.value = '';
       activosCheck.checked = true;
+      unmatchedEntidadParam = null;
       userLocation = null;
       nearestResults = [];
       nearestListEl.innerHTML = '';
@@ -876,37 +894,64 @@ export function mountMapa() {
 
     if (paramDepto) {
       const targetNorm = normalizeSpanish(paramDepto);
-      const opt = [...deptoSel.options].find((o) => normalizeSpanish(o.value) === targetNorm);
-      if (opt) deptoSel.value = opt.value;
+      if (targetNorm) {
+        const opt = [...deptoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === targetNorm,
+        );
+        if (opt) deptoSel.value = opt.value;
+      }
     }
 
     if (paramGrupo) {
       const targetNorm = normalizeSpanish(paramGrupo);
-      const opt = [...grupoSel.options].find((o) => normalizeSpanish(o.value) === targetNorm);
-      if (opt) grupoSel.value = opt.value;
+      if (targetNorm) {
+        const opt = [...grupoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === targetNorm,
+        );
+        if (opt) grupoSel.value = opt.value;
+      }
     }
 
     updateCascadingOptions();
 
-    if (paramEntidad) {
-      const targetNorm = normalizeSpanish(paramEntidad);
-      const opt = [...entidadSel.options].find(
-        (o) => o.value === paramEntidad || normalizeSpanish(o.textContent) === targetNorm,
-      );
-      if (opt) entidadSel.value = opt.value;
+    const trimmedEntidad = paramEntidad ? paramEntidad.trim() : '';
+    if (trimmedEntidad) {
+      const targetNorm = normalizeSpanish(trimmedEntidad);
+      const opts = [...entidadSel.options].filter((o) => o.value !== '');
+      const opt =
+        opts.find((o) => o.value === trimmedEntidad) ||
+        (targetNorm
+          ? opts.find(
+              (o) =>
+                (o.dataset.name && normalizeSpanish(o.dataset.name) === targetNorm) ||
+                (o.dataset.sigla && normalizeSpanish(o.dataset.sigla) === targetNorm) ||
+                normalizeSpanish(o.textContent) === targetNorm,
+            )
+          : null);
+      if (opt) {
+        entidadSel.value = opt.value;
+        unmatchedEntidadParam = null;
+      } else {
+        entidadSel.value = '';
+        unmatchedEntidadParam = trimmedEntidad;
+      }
     }
 
     if (paramTipo) {
       const targetNorm = normalizeSpanish(paramTipo);
-      const opt = [...tipoSel.options].find((o) => normalizeSpanish(o.value) === targetNorm);
-      if (opt) tipoSel.value = opt.value;
+      if (targetNorm) {
+        const opt = [...tipoSel.options].find(
+          (o) => o.value !== '' && normalizeSpanish(o.value) === targetNorm,
+        );
+        if (opt) tipoSel.value = opt.value;
+      }
     }
 
     if (paramQ) {
       textoInput.value = paramQ;
     }
 
-    applyFilters({ autoFit: Boolean(paramDepto || paramEntidad) });
+    applyFilters({ autoFit: Boolean(deptoSel.value || entidadSel.value) });
 
     if (paramPaf) {
       const pafNum = Number(paramPaf);
