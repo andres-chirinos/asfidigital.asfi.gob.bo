@@ -816,6 +816,129 @@ test.describe('Tier 3 — Interactive Features', () => {
 
     monitors.assertClean('Tier 3 datos');
   });
+
+  test('Datos preview search ranks primary and multi-token matches first across all tabs while preserving column sort', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+    await page.goto(routeUrl('/datos/'));
+    await waitForRouteReady(page, '/datos/');
+
+    await page.fill('#datos-filter-input', 'Potosí');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('684') && document.querySelectorAll('#datos-tabpanel tbody tr').length >= 10;
+    });
+
+    const accentedTop10 = await page.locator('#datos-tabpanel tbody tr').evaluateAll((trs) =>
+      trs.slice(0, 10).map((tr) => ({
+        dept: tr.querySelectorAll('td')[4]?.textContent?.trim() || '',
+        text: tr.innerText.toLowerCase(),
+      })),
+    );
+    expect(accentedTop10.length).toBe(10);
+    for (const row of accentedTop10) {
+      expect(row.dept).toBe('Potosí');
+      expect(row.text).toContain('potosí');
+    }
+
+    // Accent-insensitive query retains full 684-row recall while still ranking Potosí department first
+    await page.fill('#datos-filter-input', 'potosi');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('684');
+    });
+    const unaccentedFirstDept = await page
+      .locator('#datos-tabpanel tbody tr')
+      .first()
+      .locator('td')
+      .nth(4)
+      .innerText();
+    expect(unaccentedFirstDept.trim()).toBe('Potosí');
+
+    // Multi-token query spanning department + entity ranks Potosí Banco Unión rows ahead of street-address matches
+    await page.fill('#datos-filter-input', 'Potosí Banco Unión');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('73') && document.querySelectorAll('#datos-tabpanel tbody tr').length >= 10;
+    });
+    const multiTokenFirst = await page.locator('#datos-tabpanel tbody tr').first().evaluate((tr) => {
+      const cells = tr.querySelectorAll('td');
+      return {
+        entidad: cells[0]?.textContent?.trim() || '',
+        dept: cells[4]?.textContent?.trim() || '',
+      };
+    });
+    expect(multiTokenFirst.dept).toBe('Potosí');
+    expect(multiTokenFirst.entidad).toContain('Banco Unión');
+
+    // Column sort button still overrides relevance sorting cleanly
+    const entidadSortBtn = page.locator('#datos-tabpanel thead th button', { hasText: 'Entidad' });
+    await entidadSortBtn.click();
+    expect(await page.locator('#datos-tabpanel thead th[aria-sort="ascending"]').count()).toBe(1);
+
+    // Entidades tab: exact sigla "ISA" ranks Sembrar Sartawi IFD #1 ahead of Banco BISA S.A.
+    await page.click('#datos-clear');
+    await page.click('#tab-entidades');
+    await expect(page.locator('#tab-entidades')).toHaveAttribute('aria-selected', 'true');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+
+    await page.fill('#datos-filter-input', 'ISA');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('Mostrando 8 de') && document.querySelectorAll('#datos-tabpanel tbody tr').length === 8;
+    });
+    const isaRows = await page.locator('#datos-tabpanel tbody tr').evaluateAll((trs) =>
+      trs.map((tr) => {
+        const cells = tr.querySelectorAll('td');
+        return {
+          entidad: cells[0]?.textContent?.trim() || '',
+          sigla: cells[1]?.textContent?.trim() || '',
+        };
+      }),
+    );
+    expect(isaRows[0].entidad).toBe('Sembrar Sartawi IFD');
+    expect(isaRows[0].sigla).toBe('ISA');
+    expect(isaRows.slice(1).some((r) => r.entidad === 'Banco BISA S.A.')).toBe(true);
+
+    // Clearing search on Entidades restores default descending Puntos sort
+    await page.click('#datos-clear');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('Mostrando 344 de');
+    });
+    const restoredEntSort = page.locator('#datos-tabpanel thead th[aria-sort="descending"]');
+    await expect(restoredEntSort).toHaveCount(1);
+    await expect(restoredEntSort.first()).toContainText('Puntos');
+
+    // Tipos tab: exact name search ranks "Punto de Atención Corresponsal Financiero" #1
+    await page.click('#tab-tipos');
+    await expect(page.locator('#tab-tipos')).toHaveAttribute('aria-selected', 'true');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+
+    await page.fill('#datos-filter-input', 'Punto de Atención Corresponsal Financiero');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('Mostrando 2 de') && document.querySelectorAll('#datos-tabpanel tbody tr').length === 2;
+    });
+    const firstTipoNombre = await page
+      .locator('#datos-tabpanel tbody tr')
+      .first()
+      .locator('td')
+      .nth(1)
+      .innerText();
+    expect(firstTipoNombre.trim()).toBe('Punto de Atención Corresponsal Financiero');
+
+    // Clearing search on Tipos restores default descending Puntos sort
+    await page.click('#datos-clear');
+    await page.waitForFunction(() => {
+      const status = document.getElementById('datos-status')?.textContent || '';
+      return status.includes('Mostrando 31 de');
+    });
+    const restoredTiposSort = page.locator('#datos-tabpanel thead th[aria-sort="descending"]');
+    await expect(restoredTiposSort).toHaveCount(1);
+    await expect(restoredTiposSort.first()).toContainText('Puntos');
+
+    monitors.assertClean('Tier 3 datos search relevance');
+  });
 });
 
 // ============================================================================

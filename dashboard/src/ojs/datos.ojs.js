@@ -11,6 +11,82 @@ import {
   resolveDataUrl,
 } from './runtime.js';
 
+function normalizeRawField(value) {
+  return String(value ?? '')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractFieldWords(normalizedField) {
+  if (!normalizedField) return [];
+  const words = new Set();
+  for (const part of normalizedField.split(/\s+/)) {
+    if (part) words.add(part);
+  }
+  for (const part of normalizedField.split(/[^\p{L}\p{N}]+/u)) {
+    if (part) words.add(part);
+  }
+  return [...words];
+}
+
+function buildSearchIndex(primaryValues, allValues) {
+  const primaryRaw = primaryValues.map(normalizeRawField).filter(Boolean);
+  const rawFields = allValues.map(normalizeRawField).filter(Boolean);
+  const primary = primaryRaw.map(normalizeSpanish).filter(Boolean);
+  const primaryWords = new Set();
+  for (const field of primary) {
+    for (const word of extractFieldWords(field)) {
+      primaryWords.add(word);
+    }
+  }
+  const search = rawFields.map(normalizeSpanish).join(' ');
+  return {
+    _primaryRaw: primaryRaw,
+    _rawFields: rawFields,
+    _primary: primary,
+    _primaryWords: primaryWords,
+    _search: search,
+  };
+}
+
+function scoreRow(row, query, rawQuery, queryTerms) {
+  let score = 0;
+
+  if (query) {
+    if (row._primary.some((field) => field === query)) {
+      score += 120;
+    } else if (row._primary.some((field) => field.includes(query))) {
+      score += 50;
+    }
+  }
+
+  if (rawQuery) {
+    if (row._primaryRaw.some((field) => field.includes(rawQuery))) {
+      score += 30;
+    } else if (row._rawFields.some((field) => field.includes(rawQuery))) {
+      score += 15;
+    }
+  }
+
+  for (const { tok, rawTok } of queryTerms) {
+    if (row._primary.some((field) => field === tok)) {
+      score += 60;
+    } else if (row._primaryWords.has(tok)) {
+      score += 40;
+    } else if (row._primary.some((field) => field.includes(tok))) {
+      score += 20;
+    }
+
+    if (rawTok && row._rawFields.some((field) => field.includes(rawTok))) {
+      score += 15;
+    }
+  }
+
+  return score;
+}
+
 export function mountDatos() {
   const tablist = document.getElementById('datos-tablist');
   const tabpanel = document.getElementById('datos-tabpanel');
@@ -47,7 +123,7 @@ export function mountDatos() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       const { departments, entities, siglas, groups, types, rows } = payload;
-      const inflated = rows.map((r) => {
+      const inflated = rows.map((r, idx) => {
         const entidad = entities[r[2]] || '';
         const sigla = siglas[r[3]] || '';
         const tipo = types[r[4]] || '';
@@ -65,8 +141,10 @@ export function mountDatos() {
           direccion,
           telefono,
           estado,
-          _search: normalizeSpanish(
-            `${entidad} ${sigla} ${grupo} ${tipo} ${departamento} ${direccion} ${telefono}`,
+          _idx: idx,
+          ...buildSearchIndex(
+            [departamento, entidad, sigla, grupo, tipo],
+            [entidad, sigla, grupo, tipo, departamento, direccion, telefono],
           ),
         };
       });
@@ -78,13 +156,17 @@ export function mountDatos() {
       const res = await fetch(resolveDataUrl('data/entities.json'));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
-      const inflated = (payload.entities || []).map((e) => ({
+      const inflated = (payload.entities || []).map((e, idx) => ({
         razonSocial: e.razonSocial,
         sigla: e.sigla,
         tipoEntidadNombre: e.tipoEntidadNombre,
         pafCount: e.pafCount,
         estado: e.estado,
-        _search: normalizeSpanish(`${e.razonSocial} ${e.sigla} ${e.tipoEntidadNombre} ${e.estado}`),
+        _idx: idx,
+        ...buildSearchIndex(
+          [e.razonSocial, e.sigla, e.tipoEntidadNombre],
+          [e.razonSocial, e.sigla, e.tipoEntidadNombre, e.estado],
+        ),
       }));
       cache.set(slug, inflated);
       return inflated;
@@ -93,12 +175,13 @@ export function mountDatos() {
     const res = await fetch(resolveDataUrl('data/summary.json'));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
-    const inflated = (payload.byType || []).map((t) => ({
+    const inflated = (payload.byType || []).map((t, idx) => ({
       grupo: t.grupo,
       nombre: t.nombre,
       descripcion: t.descripcion,
       total: t.total,
-      _search: normalizeSpanish(`${t.grupo} ${t.nombre} ${t.descripcion}`),
+      _idx: idx,
+      ...buildSearchIndex([t.nombre, t.grupo], [t.grupo, t.nombre, t.descripcion]),
     }));
     cache.set(slug, inflated);
     return inflated;
@@ -173,11 +256,23 @@ export function mountDatos() {
 
     tabpanel.setAttribute('aria-busy', 'true');
     const allRows = await loadDatasetRows(ds.slug);
-    const query = normalizeSpanish(filterInput.value);
-    const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
-    const filtered = tokens.length
+    const rawQuery = filterInput.value.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+    const rawTokens = rawQuery ? rawQuery.split(' ') : [];
+    const queryTerms = rawTokens
+      .map((rawTok) => ({ tok: normalizeSpanish(rawTok), rawTok }))
+      .filter((term) => term.tok);
+    const tokens = queryTerms.map((term) => term.tok);
+    const query = tokens.join(' ');
+    let filtered = tokens.length
       ? allRows.filter((r) => tokens.every((tok) => r._search.includes(tok)))
       : allRows;
+
+    if (queryTerms.length && filtered.length > 1) {
+      filtered = filtered
+        .map((row) => ({ row, score: scoreRow(row, query, rawQuery, queryTerms) }))
+        .sort((a, b) => b.score - a.score || a.row._idx - b.row._idx)
+        .map((entry) => entry.row);
+    }
 
     statusEl.textContent = `Mostrando ${fmtInt(filtered.length)} de ${fmtInt(allRows.length)} registros en ${ds.tabLabel}`;
 
@@ -192,8 +287,9 @@ export function mountDatos() {
       caption: `Vista previa de ${ds.title}`,
       columns,
       pageSize: ds.slug === 'puntos' ? 50 : 0,
-      initialSort:
-        ds.slug === 'entidades'
+      initialSort: tokens.length
+        ? null
+        : ds.slug === 'entidades'
           ? { key: 'pafCount', dir: 'desc' }
           : ds.slug === 'tipos'
             ? { key: 'total', dir: 'desc' }
@@ -238,6 +334,7 @@ export function mountDatos() {
     });
 
     clearBtn.addEventListener('click', () => {
+      clearTimeout(debounce);
       filterInput.value = '';
       renderActiveTab();
     });
