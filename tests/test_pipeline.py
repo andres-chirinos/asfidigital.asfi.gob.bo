@@ -28,8 +28,10 @@ from asfidigital.extract import (
     ASFIExtractor,
     ASFIRequestError,
     DEFAULT_DELAY_SECONDS,
+    EXTRACTED_PAF_FIELDNAMES,
     ExtractConfig,
     _parse_retry_after,
+    _parse_timestamp_utc,
     _safe_int,
     build_raw_manifest,
     build_slug_paf,
@@ -45,6 +47,8 @@ from asfidigital.transform import (
     BOLIVIA_LAT_MIN,
     BOLIVIA_LON_MAX,
     BOLIVIA_LON_MIN,
+    _parse_bool,
+    _parse_utc_timestamp,
     deduplicate_paf_rows,
     parse_tipo_entidad,
     reconcile_coordinates,
@@ -2242,3 +2246,668 @@ def test_cli_extract_failure_modes_never_write_manifest(
     assert "Traceback" not in res_url.output
 
 
+def _write_synthetic_paf_csv(
+    path: Path,
+    rows: list[dict[str, Any]],
+    *,
+    fieldnames: list[str] | None = None,
+) -> None:
+    cols = fieldnames or [
+        "codigoPAF",
+        "numeroSucursal",
+        "codigoEntidad",
+        "entidad",
+        "fechaModificacion",
+        "estado",
+        "latitud",
+        "longitud",
+        "contenidoHTML",
+        "tipoPAF",
+        "departamento",
+        "centidadTipo",
+        "desGrupo",
+        "tdescripcion",
+        "cgrupo",
+        "tentidadSigla",
+        "ctipoSucursal",
+        "cod_departamento",
+        "cod_entidad",
+        "html_direccion",
+        "html_telefono",
+        "html_horarios_json",
+        "slug_paf",
+    ]
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=cols, lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: row.get(k, "") for k in cols})
+
+
+def _sample_paf_raw_row(**overrides: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "codigoPAF": "9001",
+        "numeroSucursal": "1",
+        "codigoEntidad": "100",
+        "entidad": "Banco Demo S.A.",
+        "fechaModificacion": "2026-04-02T22:34:38.000+0000",
+        "estado": "True",
+        "latitud": "-16.5",
+        "longitud": "-68.15",
+        "contenidoHTML": "<strong>DIRECCION:</strong> Av. Arce 123",
+        "tipoPAF": "C",
+        "departamento": "La Paz",
+        "centidadTipo": "1",
+        "desGrupo": "Cajero Automático",
+        "tdescripcion": "Cajero Automático",
+        "cgrupo": "CA",
+        "tentidadSigla": "BMD",
+        "ctipoSucursal": "S05 ",
+        "cod_departamento": "2",
+        "cod_entidad": "100",
+        "html_direccion": "Av. Arce 123",
+        "html_telefono": "2222222",
+        "html_horarios_json": '["Lunes a Viernes 08:30-16:30"]',
+        "slug_paf": "banco-demo-sa-cajero-9001",
+    }
+    row.update(overrides)
+    return row
+
+
+def test_extractor_rejects_corrupted_and_tampered_cache_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR1-GAP-02: fail-closed cache verification catches tampering and malformed JSON."""
+    monkeypatch.setenv("ASFI_API_KEY", "cache-guard-key")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    raw_dir = tmp_path / "raw"
+    _write_synthetic_catalogs(raw_dir)
+
+    cfg = ExtractConfig(
+        api_key="cache-guard-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        cache_dir=cache_dir,
+        use_cache=True,
+    )
+    transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json=[])
+    )
+
+    bad_cases: list[tuple[str, str]] = [
+        (
+            "tampered_sha",
+            json.dumps(
+                {
+                    "query": {"cod_departamento": "2", "cod_entidad": 100, "cgrupo": "CA"},
+                    "items": [{"codigoPAF": 777, "codigoEntidad": 100, "cgrupo": "CA"}],
+                    "raw_sha256": "0" * 64,
+                }
+            ),
+        ),
+        ("truncated_json", "{truncated"),
+        ("non_dict_root", "[]"),
+        ("null_items", json.dumps({"items": None, "raw_sha256": "a" * 64})),
+        ("non_dict_item", json.dumps({"items": ["not-a-dict"], "raw_sha256": "a" * 64})),
+    ]
+
+    with httpx.Client(transport=transport) as client:
+        extractor = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        cache_file = cache_dir / "paf_2_100_CA.json"
+        for label, body in bad_cases:
+            cache_file.write_text(body, encoding="utf-8")
+            with pytest.raises(ASFIRequestError, match="Cache integrity check failed"):
+                extractor.fetch_combination("2", 100, "CA")
+
+    # Verify CLI exits non-zero cleanly without traceback on corrupted cache snapshot
+    (cache_dir / "paf_2_100_CA.json").write_text(bad_cases[0][1], encoding="utf-8")
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--raw-dir",
+            str(raw_dir),
+            "--cache-dir",
+            str(cache_dir),
+            "--delay",
+            "0",
+            "--retries",
+            "1",
+            "--dept",
+            "2",
+            "--entidad",
+            "100",
+            "--grupo",
+            "CA",
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Error:" in res.output
+    assert "Traceback" not in res.output
+    assert res.exception is None or isinstance(res.exception, SystemExit)
+
+
+def test_cli_transform_and_manifest_raw_emit_clean_errors_without_tracebacks(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-03: transform and manifest-raw wrap OSError/KeyError/ValueError/csv.Error cleanly."""
+    runner = CliRunner()
+
+    # 1. transform --processed-dir <regular_file>
+    blocker = tmp_path / "regular_file"
+    blocker.write_text("blocker\n", encoding="utf-8")
+    res_1 = runner.invoke(
+        cli_main,
+        [
+            "transform",
+            "--raw-dir",
+            str(RAW_DIR),
+            "--processed-dir",
+            str(blocker),
+            "--no-verify-raw",
+        ],
+    )
+    assert res_1.exit_code != 0
+    assert "Error:" in res_1.output
+    assert "Traceback" not in res_1.output
+    assert res_1.exception is None or isinstance(res_1.exception, SystemExit)
+
+    # 2. transform --no-verify-raw with missing CSV column
+    bad_col_dir = tmp_path / "missing_col"
+    _write_synthetic_catalogs(bad_col_dir)
+    _write_synthetic_paf_csv(
+        bad_col_dir / "puntosAtencion_busqueda_completo.csv",
+        [{"codigoPAF": "1"}],
+        fieldnames=["codigoPAF"],
+    )
+    res_2 = runner.invoke(
+        cli_main,
+        [
+            "transform",
+            "--raw-dir",
+            str(bad_col_dir),
+            "--processed-dir",
+            str(tmp_path / "out_2"),
+            "--no-verify-raw",
+        ],
+    )
+    assert res_2.exit_code != 0
+    assert "Error:" in res_2.output
+    assert "Traceback" not in res_2.output
+    assert res_2.exception is None or isinstance(res_2.exception, SystemExit)
+
+    # 3. manifest-raw --manifest <existing_dir>
+    existing_dir = tmp_path / "existing_manifest_dir"
+    existing_dir.mkdir()
+    res_3 = runner.invoke(
+        cli_main,
+        [
+            "manifest-raw",
+            "--raw-dir",
+            str(RAW_DIR),
+            "--manifest",
+            str(existing_dir),
+        ],
+    )
+    assert res_3.exit_code != 0
+    assert "Error:" in res_3.output
+    assert "Traceback" not in res_3.output
+    assert res_3.exception is None or isinstance(res_3.exception, SystemExit)
+
+    # 4. manifest-raw with invalid fechaModificacion
+    bad_ts_dir = tmp_path / "bad_ts_raw"
+    _write_synthetic_catalogs(bad_ts_dir)
+    _write_synthetic_paf_csv(
+        bad_ts_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row(fechaModificacion="not-a-timestamp")],
+    )
+    res_4 = runner.invoke(
+        cli_main,
+        [
+            "manifest-raw",
+            "--raw-dir",
+            str(bad_ts_dir),
+        ],
+    )
+    assert res_4.exit_code != 0
+    assert "Error:" in res_4.output
+    assert "Traceback" not in res_4.output
+    assert res_4.exception is None or isinstance(res_4.exception, SystemExit)
+
+    # 5. manifest-raw with missing raw snapshot file
+    empty_raw_dir = tmp_path / "empty_raw"
+    empty_raw_dir.mkdir()
+    res_5 = runner.invoke(
+        cli_main,
+        [
+            "manifest-raw",
+            "--raw-dir",
+            str(empty_raw_dir),
+        ],
+    )
+    assert res_5.exit_code != 0
+    assert "Error:" in res_5.output
+    assert "Traceback" not in res_5.output
+    assert res_5.exception is None or isinstance(res_5.exception, SystemExit)
+
+
+def test_timestamp_parsers_accept_lowercase_z_and_reject_naive_timestamps() -> None:
+    """PR1-GAP-04: accept RFC 3339 lowercase 'z' and reject host-dependent naive timestamps."""
+    for parser in (_parse_timestamp_utc, _parse_utc_timestamp):
+        dt_whole = parser("2026-04-02T22:34:38z")
+        assert dt_whole == datetime(2026, 4, 2, 22, 34, 38, tzinfo=timezone.utc)
+
+        dt_ms = parser("2026-04-02T22:34:38.500z")
+        assert dt_ms == datetime(2026, 4, 2, 22, 34, 38, 500_000, tzinfo=timezone.utc)
+
+        with pytest.raises(ValueError, match="timezone offset"):
+            parser("2026-04-02T12:00:00")
+
+
+def test_blank_filters_duplicate_catalog_pks_and_whitespace_phone(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-06: reject blank CLI/API filters, duplicate catalog PKs, and strip whitespace phone."""
+    runner = CliRunner()
+
+    for args in (
+        ["extract", "--dry-run", "--dept", "   "],
+        ["extract", "--dry-run", "--grupo", "  "],
+    ):
+        res = runner.invoke(cli_main, args)
+        assert res.exit_code != 0
+        assert "Error:" in res.output
+        assert "Traceback" not in res.output
+
+    cfg = ExtractConfig(api_key="filter-guard", delay_seconds=0.0)
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    with httpx.Client(transport=transport) as client:
+        extractor = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ValueError, match="Departamento filter values"):
+            extractor.extract_all(
+                tmp_path / "f1",
+                departamentos=["  "],
+                entidades=[100],
+                grupos=["CA"],
+            )
+        with pytest.raises(ValueError, match="Grupo filter values"):
+            extractor.extract_all(
+                tmp_path / "f2",
+                departamentos=["2"],
+                entidades=[100],
+                grupos=["   "],
+            )
+
+    # Duplicate codEntidad in entidades_mercado.csv -> raises ValueError
+    dup_ent_dir = tmp_path / "dup_ent"
+    _write_synthetic_catalogs(dup_ent_dir)
+    ent_path = dup_ent_dir / "entidades_mercado.csv"
+    ent_lines = ent_path.read_text(encoding="utf-8").splitlines()
+    ent_path.write_text("\n".join([ent_lines[0], ent_lines[1], ent_lines[1]]) + "\n", encoding="utf-8")
+    _write_synthetic_paf_csv(
+        dup_ent_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row()],
+    )
+    with pytest.raises(ValueError, match="Duplicate codEntidad"):
+        run_transform(dup_ent_dir, tmp_path / "proc_dup_ent", verify_raw=False)
+
+    # Duplicate ccodigo in puntosAtencion_tipos.csv -> raises ValueError
+    dup_tip_dir = tmp_path / "dup_tip"
+    _write_synthetic_catalogs(dup_tip_dir)
+    tip_path = dup_tip_dir / "puntosAtencion_tipos.csv"
+    tip_lines = tip_path.read_text(encoding="utf-8").splitlines()
+    tip_path.write_text("\n".join([tip_lines[0], tip_lines[1], tip_lines[1]]) + "\n", encoding="utf-8")
+    _write_synthetic_paf_csv(
+        dup_tip_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row()],
+    )
+    with pytest.raises(ValueError, match="Duplicate ccodigo"):
+        run_transform(dup_tip_dir, tmp_path / "proc_dup_tip", verify_raw=False)
+
+    # Whitespace-only html_telefono -> None ("" in CSV, null in Parquet, counted in report)
+    ws_phone_dir = tmp_path / "ws_phone"
+    _write_synthetic_catalogs(ws_phone_dir)
+    _write_synthetic_paf_csv(
+        ws_phone_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row(html_telefono="   \t  ")],
+    )
+    ws_proc = tmp_path / "proc_ws_phone"
+    result = run_transform(ws_phone_dir, ws_proc, verify_raw=False)
+    assert result.report["normalization"]["html_telefono_null_rows"] == 1
+    csv_rows = _load_csv_dicts(ws_proc / "puntos_atencion.csv")
+    assert csv_rows[0]["html_telefono"] == ""
+    pq_table = pq.read_table(ws_proc / "puntos_atencion.parquet")
+    assert pq_table.column("html_telefono").to_pylist() == [None]
+
+
+def test_extract_all_local_catalogs_cache_hits_fail_fast_and_auth_abort(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR1-GAP-07 (1/3): local catalogs, cache hits, fail_fast, auth abort, timeout, custom output, dir guard."""
+    monkeypatch.setenv("ASFI_API_KEY", "cov-extract-key")
+    raw_dir = tmp_path / "raw_local"
+    cache_dir = tmp_path / "cache_local"
+    _write_synthetic_catalogs(raw_dir)
+
+    item_payload = [
+        {
+            "codigoPAF": 8001,
+            "numeroSucursal": 1,
+            "codigoEntidad": 100,
+            "entidad": "Banco Demo S.A.",
+            "fechaModificacion": "2026-04-02T22:34:38.000+0000",
+            "estado": True,
+            "latitud": -16.5,
+            "longitud": -68.15,
+            "contenidoHTML": "<strong>DIRECCION:</strong> Calle 1",
+            "tipoPAF": "C",
+            "departamento": "La Paz",
+            "centidadTipo": 1,
+            "desGrupo": "Cajero Automático",
+            "tdescripcion": "Cajero Automático",
+            "cgrupo": "CA",
+            "tentidadSigla": "BMD",
+            "ctipoSucursal": "S05",
+        }
+    ]
+
+    # 1. Local catalogs (entidades=None, grupos=None) + custom output filename inside raw_dir
+    cfg = ExtractConfig(
+        api_key="cov-extract-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        cache_dir=cache_dir,
+        use_cache=True,
+    )
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=item_payload))
+    ) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        custom_out = raw_dir / "custom_busqueda.csv"
+        s1 = ext.extract_all(raw_dir, output_csv=custom_out, departamentos=["2"])
+        assert s1.total_combinations == 1
+        assert s1.http_requests == 1
+        assert s1.cache_hits == 0
+        manifest = json.loads((raw_dir / "manifest.json").read_text(encoding="utf-8"))
+        assert "custom_busqueda.csv" in [f["filename"] for f in manifest["files"]]
+
+        # Second run hits cache with 0 HTTP requests
+        s2 = ext.extract_all(raw_dir, output_csv=custom_out, departamentos=["2"])
+        assert s2.cache_hits == s2.total_combinations == 1
+        assert s2.http_requests == 0
+
+    # 2. output_csv pointing to an existing directory -> ValueError
+    existing_out_dir = tmp_path / "is_a_dir"
+    existing_out_dir.mkdir()
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    ) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ValueError, match="Output CSV path is a directory"):
+            ext.extract_all(
+                raw_dir,
+                output_csv=existing_out_dir,
+                departamentos=["2"],
+                entidades=[100],
+                grupos=["CA"],
+            )
+
+    # 3. fail_fast=False tolerates partial failure vs fail_fast=True aborts on first 500
+    def partial_500_handler(req: httpx.Request) -> httpx.Response:
+        if "/busqueda/1/" in str(req.url):
+            return httpx.Response(500, text="server error")
+        return httpx.Response(200, json=item_payload)
+
+    cfg_partial = ExtractConfig(
+        api_key="cov-extract-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        use_cache=False,
+        fail_fast=False,
+    )
+    with httpx.Client(transport=httpx.MockTransport(partial_500_handler)) as client:
+        ext = ASFIExtractor(cfg_partial, client=client, sleep_fn=lambda _: None)
+        s_partial = ext.extract_all(
+            tmp_path / "partial_raw",
+            departamentos=["1", "2"],
+            entidades=[100],
+            grupos=["CA"],
+        )
+        assert s_partial.successful_combinations == 1
+        assert s_partial.failed_combinations == 1
+
+    cfg_ff = ExtractConfig(
+        api_key="cov-extract-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        use_cache=False,
+        fail_fast=True,
+    )
+    with httpx.Client(transport=httpx.MockTransport(partial_500_handler)) as client:
+        ext = ASFIExtractor(cfg_ff, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFIRequestError):
+            ext.extract_all(
+                tmp_path / "ff_raw",
+                departamentos=["1", "2"],
+                entidades=[100],
+                grupos=["CA"],
+            )
+
+    # 4. ASFIAuthError (401) aborts immediately even when fail_fast=False
+    auth_calls = 0
+
+    def auth_401_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal auth_calls
+        auth_calls += 1
+        return httpx.Response(401, text="unauthorized")
+
+    with httpx.Client(transport=httpx.MockTransport(auth_401_handler)) as client:
+        ext = ASFIExtractor(cfg_partial, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFIAuthError):
+            ext.extract_all(
+                tmp_path / "auth_raw",
+                departamentos=["1", "2"],
+                entidades=[100],
+                grupos=["CA"],
+            )
+        assert auth_calls == 1
+
+    # 5. Timeout retry exhaustion -> ASFIRequestError
+    def always_timeout(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    with httpx.Client(transport=httpx.MockTransport(always_timeout)) as client:
+        ext = ASFIExtractor(cfg_ff, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFIRequestError, match="timed out"):
+            ext.fetch_combination("2", 100, "CA")
+
+
+def test_verify_raw_manifest_all_mismatch_branches_and_dry_run_corrupt_catalogs(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-07 (2/3): exercise every verify_raw_manifest error branch & dry-run corrupt catalogs."""
+    # Missing manifest
+    missing_errs = verify_raw_manifest(tmp_path / "no_manifest")
+    assert any("Manifest file not found" in e for e in missing_errs)
+
+    # Malformed JSON manifest
+    bad_json_dir = tmp_path / "bad_json"
+    bad_json_dir.mkdir()
+    (bad_json_dir / "manifest.json").write_text("{broken", encoding="utf-8")
+    assert any("Failed to read manifest" in e for e in verify_raw_manifest(bad_json_dir))
+
+    # Empty files list
+    empty_files_dir = tmp_path / "empty_files"
+    empty_files_dir.mkdir()
+    (empty_files_dir / "manifest.json").write_text(json.dumps({"files": []}), encoding="utf-8")
+    assert any("empty 'files' list" in e for e in verify_raw_manifest(empty_files_dir))
+
+    # Missing filename key + missing raw file
+    missing_entries_dir = tmp_path / "missing_entries"
+    missing_entries_dir.mkdir()
+    (missing_entries_dir / "manifest.json").write_text(
+        json.dumps({"files": ["not-a-dict", {}, {"filename": "ghost.csv"}]}),
+        encoding="utf-8",
+    )
+    entry_errs = verify_raw_manifest(missing_entries_dir)
+    assert any("must be a JSON object" in e for e in entry_errs)
+    assert any("missing 'filename'" in e for e in entry_errs)
+    assert any("Missing raw file:" in e and "ghost.csv" in e for e in entry_errs)
+
+    # BOM, CRLF, column count, and column name mismatches
+    mismatch_dir = tmp_path / "mismatch"
+    mismatch_dir.mkdir()
+    sample_csv = mismatch_dir / "sample.csv"
+    sample_csv.write_bytes(b"\xef\xbb\xbfa,b\r\n1,2\r\n")
+    (mismatch_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "files": [
+                    {
+                        "filename": "sample.csv",
+                        "sha256": sha256_file(sample_csv),
+                        "byte_size": sample_csv.stat().st_size,
+                        "rows": 1,
+                        "has_bom": False,
+                        "embedded_crlf_count": 0,
+                        "columns": 3,
+                        "column_names": ["x", "y"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    mm_errs = verify_raw_manifest(mismatch_dir)
+    assert any("has_bom mismatch" in e for e in mm_errs)
+    assert any("embedded_crlf_count mismatch" in e for e in mm_errs)
+    assert any("column count mismatch" in e for e in mm_errs)
+    assert any("column_names mismatch" in e for e in mm_errs)
+
+    # extract --dry-run on malformed entidades_mercado.csv and puntosAtencion_tipos.csv
+    runner = CliRunner()
+    corrupt_ent = tmp_path / "corrupt_ent"
+    corrupt_ent.mkdir()
+    (corrupt_ent / "entidades_mercado.csv").write_text("badcol\n1\n", encoding="utf-8")
+    r_ent = runner.invoke(cli_main, ["extract", "--dry-run", "--raw-dir", str(corrupt_ent)])
+    assert r_ent.exit_code != 0
+    assert "Error:" in r_ent.output
+    assert "Traceback" not in r_ent.output
+
+    corrupt_tip = tmp_path / "corrupt_tip"
+    corrupt_tip.mkdir()
+    (corrupt_tip / "puntosAtencion_tipos.csv").write_text("badcol\n1\n", encoding="utf-8")
+    r_tip = runner.invoke(
+        cli_main,
+        ["extract", "--dry-run", "--raw-dir", str(corrupt_tip), "--entidad", "100"],
+    )
+    assert r_tip.exit_code != 0
+    assert "Error:" in r_tip.output
+    assert "Traceback" not in r_tip.output
+
+
+def test_transform_validation_guards_remaining_mismatches_and_nonzero_ms(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-07 (3/3): verify_raw failure, parse_tipo_entidad/_parse_bool/horarios guards, dedup mismatches, nonzero ms."""
+    # 1. parse_tipo_entidad validation branches
+    with pytest.raises(ValueError, match="Expected dict in tipoEntidad"):
+        parse_tipo_entidad("['not', 'dict']")
+    with pytest.raises(ValueError, match="Unexpected tipoEntidad keys"):
+        parse_tipo_entidad("{'codTipo': 'T001'}")
+    with pytest.raises(ValueError, match="Invalid tipoEntidad codTipo"):
+        parse_tipo_entidad(
+            "{'codTipo': 'BAD', 'nombre': 'X', 'estadoRegistro': 'A', 'bvigente': True}"
+        )
+    with pytest.raises(ValueError, match="Expected bool for tipoEntidad\\['bvigente'\\]"):
+        parse_tipo_entidad(
+            "{'codTipo': 'T001', 'nombre': 'X', 'estadoRegistro': 'A', 'bvigente': 'yes'}"
+        )
+
+    # 2. _parse_bool error
+    with pytest.raises(ValueError, match="Cannot parse boolean"):
+        _parse_bool("maybe")
+
+    # 3. deduplicate_paf_rows: remaining_mismatches > 0 (sole & multi-row) + unknown ctipoSucursal in duplicate group
+    sole_mismatch = _sample_paf_raw_row(codigoPAF="10", codigoEntidad="100", cod_entidad="999")
+    _, audit_sole = deduplicate_paf_rows([sole_mismatch], {"S05": "CA"})
+    assert audit_sole["remaining_mismatches"] == 1
+
+    dup_a = _sample_paf_raw_row(codigoPAF="20", codigoEntidad="100", cod_entidad="999")
+    dup_b = _sample_paf_raw_row(codigoPAF="20", codigoEntidad="100", cod_entidad="888")
+    _, audit_dup = deduplicate_paf_rows([dup_a, dup_b], {"S05": "CA"})
+    assert audit_dup["remaining_mismatches"] == 1
+
+    unknown_a = _sample_paf_raw_row(codigoPAF="30", ctipoSucursal="Z99")
+    unknown_b = _sample_paf_raw_row(codigoPAF="30", ctipoSucursal="Z99")
+    with pytest.raises(ValueError, match="Unknown ctipoSucursal"):
+        deduplicate_paf_rows([unknown_a, unknown_b], {"S05": "CA"})
+
+    # 4. run_transform(verify_raw=True) rejects tampered raw file
+    tampered_dir = tmp_path / "tampered_raw"
+    _write_synthetic_catalogs(tampered_dir)
+    _write_synthetic_paf_csv(
+        tampered_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row()],
+    )
+    write_raw_manifest(tampered_dir)
+    (tampered_dir / "puntosAtencion_tipos.csv").write_text("tampered\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Raw manifest verification failed"):
+        run_transform(tampered_dir, tmp_path / "proc_tampered", verify_raw=True)
+
+    # 5. run_transform wraps tipoEntidad parse error with codEntidad
+    bad_tipo_dir = tmp_path / "bad_tipo"
+    _write_synthetic_catalogs(bad_tipo_dir)
+    with (bad_tipo_dir / "entidades_mercado.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(
+            fh,
+            fieldnames=["codEntidad", "codEnvio", "razonSocial", "sigla", "tipoEntidad", "estadoRegistro"],
+            lineterminator="\n",
+        )
+        w.writeheader()
+        w.writerow(
+            {
+                "codEntidad": "100",
+                "codEnvio": "E100",
+                "razonSocial": "Bad Bank",
+                "sigla": "BB",
+                "tipoEntidad": "{invalid",
+                "estadoRegistro": "A",
+            }
+        )
+    _write_synthetic_paf_csv(
+        bad_tipo_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row()],
+    )
+    with pytest.raises(ValueError, match="Failed to parse tipoEntidad for codEntidad=100"):
+        run_transform(bad_tipo_dir, tmp_path / "proc_bad_tipo", verify_raw=False)
+
+    # 6. Invalid html_horarios_json -> ValueError
+    bad_hor_dir = tmp_path / "bad_horarios"
+    _write_synthetic_catalogs(bad_hor_dir)
+    _write_synthetic_paf_csv(
+        bad_hor_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row(html_horarios_json='{"not": "a list"}')],
+    )
+    with pytest.raises(ValueError, match="Invalid html_horarios_json"):
+        run_transform(bad_hor_dir, tmp_path / "proc_bad_hor", verify_raw=False)
+
+    # 7. Non-zero millisecond timestamp parity across CSV, Parquet, and GeoJSON
+    ms_dir = tmp_path / "ms_raw"
+    _write_synthetic_catalogs(ms_dir)
+    _write_synthetic_paf_csv(
+        ms_dir / "puntosAtencion_busqueda_completo.csv",
+        [_sample_paf_raw_row(fechaModificacion="2025-06-15T14:30:45.500+0000")],
+    )
+    ms_proc = tmp_path / "proc_ms"
+    run_transform(ms_dir, ms_proc, verify_raw=False)
+    csv_row = _load_csv_dicts(ms_proc / "puntos_atencion.csv")[0]
+    assert csv_row["fechaModificacion"] == "2025-06-15T14:30:45.500Z"
+    pq_dt = pq.read_table(ms_proc / "puntos_atencion.parquet").column("fechaModificacion").to_pylist()[0]
+    assert pq_dt == datetime(2025, 6, 15, 14, 30, 45, 500_000, tzinfo=timezone.utc)
+    gj = json.loads((ms_proc / "puntos_atencion.geojson").read_text(encoding="utf-8"))
+    assert gj["features"][0]["properties"]["fechaModificacion"] == "2025-06-15T14:30:45.500Z"

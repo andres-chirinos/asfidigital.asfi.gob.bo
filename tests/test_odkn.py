@@ -17,8 +17,20 @@ import yaml
 from click.testing import CliRunner
 
 from asfidigital.cli import main as cli_main
-from asfidigital.extract import sha256_file
-from asfidigital.odkn_builder import DEFAULT_GENERATED_AT, build_odkn_bundle
+from asfidigital.extract import (
+    ENTIDADES_MERCADO_PATH,
+    ENTIDADES_RAW_FIELDNAMES,
+    PAF_BUSQUEDA_PATH,
+    PAF_TIPOS_PATH,
+    TIPOS_RAW_FIELDNAMES,
+    sha256_file,
+)
+from asfidigital.odkn_builder import (
+    DEFAULT_GENERATED_AT,
+    _validate_output_dir,
+    build_odkn_bundle,
+)
+from asfidigital.transform import EXPECTED_TIPO_ENTIDAD_KEYS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KNOWLEDGE_DIR = REPO_ROOT / "knowledge"
@@ -1093,3 +1105,238 @@ def test_all_computations_execute_with_frontmatter_defaults_only() -> None:
     assert sum(r["fuera_bolivia_cuarentena"] for r in aud_rows) == 7
 
 
+def _collect_refs(node: object) -> list[str]:
+    refs: list[str] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "$ref" and isinstance(v, str):
+                refs.append(v)
+            else:
+                refs.extend(_collect_refs(v))
+    elif isinstance(node, list):
+        for item in node:
+            refs.extend(_collect_refs(item))
+    return refs
+
+
+def test_openapi_documents_all_three_extractor_endpoints_and_local_schemas() -> None:
+    """PR1-GAP-01: OpenAPI 3.1.0 documents all 3 extractor GET paths with local-only schemas and dataset links."""
+    spec_path = KNOWLEDGE_DIR / "services" / "asfidigital_api.openapi.yaml"
+    spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    paths = spec["paths"]
+
+    expected_paths = {ENTIDADES_MERCADO_PATH, PAF_TIPOS_PATH, PAF_BUSQUEDA_PATH}
+    assert expected_paths.issubset(set(paths.keys()))
+    for path_key in expected_paths:
+        assert "get" in paths[path_key], f"Missing GET operation for {path_key}"
+        assert paths[path_key]["get"].get("operationId")
+
+    refs = _collect_refs(spec)
+    assert len(refs) >= 8
+    for ref in refs:
+        assert ref.startswith("#/components/schemas/"), f"Non-local $ref forbidden: {ref}"
+
+    schemas = spec["components"]["schemas"]
+    assert set(ENTIDADES_RAW_FIELDNAMES).issubset(set(schemas["EntidadMercadoAPIItem"]["properties"].keys()))
+    assert set(EXPECTED_TIPO_ENTIDAD_KEYS).issubset(set(schemas["TipoEntidadAPIObject"]["properties"].keys()))
+    assert set(TIPOS_RAW_FIELDNAMES).issubset(set(schemas["TipoPuntoAtencionAPIItem"]["properties"].keys()))
+    native_paf_fields = {
+        "codigoPAF",
+        "numeroSucursal",
+        "codigoEntidad",
+        "entidad",
+        "fechaModificacion",
+        "estado",
+        "latitud",
+        "longitud",
+        "contenidoHTML",
+        "tipoPAF",
+        "departamento",
+        "centidadTipo",
+        "desGrupo",
+        "tdescripcion",
+        "cgrupo",
+        "tentidadSigla",
+        "ctipoSucursal",
+    }
+    assert native_paf_fields.issubset(set(schemas["PuntoAtencionAPIItem"]["properties"].keys()))
+
+    svc_fm, _ = _parse_frontmatter(KNOWLEDGE_DIR / "services" / "asfidigital_api.md")
+    assert isinstance(svc_fm, dict)
+    rel_paths = {r.get("path") for r in (svc_fm.get("x-odkn") or {}).get("relations", []) if "path" in r}
+    assert {
+        "/datasets/puntos_atencion.md",
+        "/datasets/entidades_mercado.md",
+        "/datasets/tipos_punto_atencion.md",
+    }.issubset(rel_paths)
+
+
+def test_build_odkn_rejects_stale_reconciliation_report_non_destructively(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-05: build-odkn fails closed in Phase 0 when processed CSV disagrees with reconciliation_report.json."""
+    stale_proc = tmp_path / "stale_processed"
+    shutil.copytree(PROCESSED_DIR, stale_proc)
+    paf_csv = stale_proc / "puntos_atencion.csv"
+    lines = paf_csv.read_text(encoding="utf-8").splitlines()
+    paf_csv.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+
+    out_dir = tmp_path / "existing_bundle"
+    out_dir.mkdir()
+    sentinel = out_dir / "sentinel.txt"
+    sentinel.write_text("must-survive\n", encoding="utf-8")
+
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        [
+            "build-odkn",
+            "--processed-dir",
+            str(stale_proc),
+            "--raw-manifest",
+            str(REPO_ROOT / "data" / "raw" / "manifest.json"),
+            "--output",
+            str(out_dir),
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Error:" in res.output
+    assert "Traceback" not in res.output
+    assert sentinel.is_file() and sentinel.read_text(encoding="utf-8") == "must-survive\n"
+
+
+def test_build_odkn_input_and_safety_guards_and_skip_flags(tmp_path: Path) -> None:
+    """PR1-GAP-08 (1/2): .git safety guard, CSV BOM/CR/UTF-8/column guards, invalid generated_at, and --skip-* flags."""
+    # (a) Refuse to clean an output_dir containing .git
+    git_dir = tmp_path / "repo_like"
+    (git_dir / ".git").mkdir(parents=True)
+    with pytest.raises(ValueError, match="Refusing to clean"):
+        _validate_output_dir(git_dir, clean_output=True)
+
+    # (b) Reject processed CSV with BOM, CR, invalid UTF-8, or missing column (non-destructively)
+    out_guard = tmp_path / "protected_out"
+    out_guard.mkdir()
+    sentinel = out_guard / "keep.txt"
+    sentinel.write_text("intact\n", encoding="utf-8")
+
+    def _make_corrupt_proc(name: str, raw_bytes: bytes) -> Path:
+        p = tmp_path / name
+        shutil.copytree(PROCESSED_DIR, p)
+        (p / "tipos_punto_atencion.csv").write_bytes(raw_bytes)
+        return p
+
+    valid_tipos_bytes = (PROCESSED_DIR / "tipos_punto_atencion.csv").read_bytes()
+    corrupt_cases = [
+        ("bom", b"\xef\xbb\xbf" + valid_tipos_bytes, "UTF-8 BOM"),
+        ("cr", valid_tipos_bytes.replace(b"\n", b"\r\n"), "CR bytes"),
+        ("bad_utf8", b"\xff\xfeinvalid", "not valid UTF-8"),
+        ("missing_col", b"cgrupo,desGrupo\nCA,Cajero\n", "missing required columns"),
+    ]
+    for label, payload, err_substr in corrupt_cases:
+        proc_dir = _make_corrupt_proc(f"proc_{label}", payload)
+        with pytest.raises(ValueError, match=err_substr):
+            build_odkn_bundle(
+                processed_dir=proc_dir,
+                raw_manifest=REPO_ROOT / "data" / "raw" / "manifest.json",
+                output_dir=out_guard,
+            )
+        assert sentinel.read_text(encoding="utf-8") == "intact\n"
+
+    # (c) Reject invalid generated_at values
+    for bad_ts in ("", "2026-04-04", "2026-04-04T00:00:00", "not-a-ts"):
+        with pytest.raises(ValueError):
+            build_odkn_bundle(
+                processed_dir=PROCESSED_DIR,
+                raw_manifest=REPO_ROOT / "data" / "raw" / "manifest.json",
+                output_dir=out_guard,
+                generated_at=bad_ts,
+            )
+    assert sentinel.read_text(encoding="utf-8") == "intact\n"
+
+    # (d) --skip-profile and --skip-schema-index succeed with None results and no .odkn/drift/
+    skip_out = tmp_path / "skip_bundle"
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        [
+            "build-odkn",
+            "--processed-dir",
+            str(PROCESSED_DIR),
+            "--raw-manifest",
+            str(REPO_ROOT / "data" / "raw" / "manifest.json"),
+            "--output",
+            str(skip_out),
+            "--skip-profile",
+            "--skip-schema-index",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["profile_result"] is None
+    assert data["schema_index_result"] is None
+    assert not (skip_out / ".odkn" / "drift").exists()
+
+
+def test_duckdb_computations_temporal_half_open_boundaries_and_solo_vigentes_false(
+    tmp_path: Path,
+) -> None:
+    """PR1-GAP-08 (2/2): half-open [valid_from, valid_to) boundaries, pre-validity UNMAPPED, and solo_vigentes=False."""
+    bundle_copy = tmp_path / "knowledge_copy"
+    shutil.copytree(KNOWLEDGE_DIR, bundle_copy)
+
+    # Close valid_to='2026-04-04' on source_code='1' (Chuquisaca -> '01')
+    cw_path = bundle_copy / "crosswalks" / "departamentos_asfi_to_ine_dpa.csv"
+    with cw_path.open("r", encoding="utf-8", newline="") as fh:
+        cw_rows = list(csv.DictReader(fh))
+        cw_fields = list(cw_rows[0].keys())
+    for row in cw_rows:
+        if row["source_code"] == "1":
+            row["valid_to"] = "2026-04-04"
+    with cw_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=cw_fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(cw_rows)
+
+    # Append a synthetic non-vigente entity row (tipo_entidad_vigente='false')
+    ent_path = bundle_copy / "datasets" / "entidades_mercado.csv"
+    with ent_path.open("a", encoding="utf-8", newline="") as fh:
+        fh.write(
+            "999999,EX999,Entidad Histórica Inactiva S.A.,EHI,I,T099,99,Tipo Histórico No Vigente,I,false\n"
+        )
+
+    cov_sql = _extract_computation_sql(bundle_copy / "computations" / "cobertura_paf_por_departamento_ine.md")
+    conc_sql = _extract_computation_sql(bundle_copy / "computations" / "concentracion_entidades_por_tipo.md")
+    aud_sql = _extract_computation_sql(bundle_copy / "computations" / "auditoria_calidad_geoespacial.md")
+
+    comp_queries = (
+        (cov_sql, {"cgrupo_filtro": "ALL"}),
+        (aud_sql, {"codigo_territorial_filtro": "ALL"}),
+    )
+
+    # 1. Pre-validity fecha_corte='2010-01-01': all 11,814 PAFs preserved as UNMAPPED (zero drops)
+    for sql, extra_params in comp_queries:
+        pre_rows = _run_duckdb_in_dir(bundle_copy, sql, {"fecha_corte": "2010-01-01", **extra_params})
+        assert sum(r["total_paf"] for r in pre_rows) == 11_814
+        assert {r["codigo_ine"] for r in pre_rows} == {"UNMAPPED"}
+
+    # 2. Half-open [valid_from, valid_to): 2026-04-03 includes '01'; 2026-04-04 excludes '01' -> UNMAPPED
+    for sql, extra_params in comp_queries:
+        before_rows = _run_duckdb_in_dir(bundle_copy, sql, {"fecha_corte": "2026-04-03", **extra_params})
+        assert sum(r["total_paf"] for r in before_rows) == 11_814
+        before_codes = {r["codigo_ine"] for r in before_rows}
+        assert "01" in before_codes and "UNMAPPED" not in before_codes
+
+        at_end_rows = _run_duckdb_in_dir(bundle_copy, sql, {"fecha_corte": "2026-04-04", **extra_params})
+        assert sum(r["total_paf"] for r in at_end_rows) == 11_814
+        at_end_codes = {r["codigo_ine"] for r in at_end_rows}
+        assert "01" not in at_end_codes and "UNMAPPED" in at_end_codes
+
+    # 3. Computation 2: solo_vigentes=True excludes T099; solo_vigentes=False includes T099
+    vig_true = _run_duckdb_in_dir(bundle_copy, conc_sql, {"solo_vigentes": True})
+    assert sum(r["entidades_registradas"] for r in vig_true) == 344
+    assert "T099" not in {r["tipo_entidad_codigo"] for r in vig_true}
+
+    vig_false = _run_duckdb_in_dir(bundle_copy, conc_sql, {"solo_vigentes": False})
+    assert sum(r["entidades_registradas"] for r in vig_false) == 345
+    assert "T099" in {r["tipo_entidad_codigo"] for r in vig_false}
