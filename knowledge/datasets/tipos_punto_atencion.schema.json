@@ -1,0 +1,59 @@
+{
+  "fields": [
+    {
+      "name": "cgrupo",
+      "type": "string",
+      "description": "Código del grupo funcional de punto de atención financiera.",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "AF",
+          "AM",
+          "CA",
+          "OC",
+          "OE",
+          "SU",
+          "VC"
+        ]
+      }
+    },
+    {
+      "name": "desGrupo",
+      "type": "string",
+      "description": "Nombre descriptivo del grupo funcional de punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "ccodigo",
+      "type": "string",
+      "description": "Código único del subtipo de punto de atención financiera (clave primaria, p. ej. C01, S03).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tnombre",
+      "type": "string",
+      "description": "Nombre corto oficial del subtipo de punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tdescripcion",
+      "type": "string",
+      "description": "Descripción normativa completa del subtipo de punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "ccodigo"
+  ]
+}

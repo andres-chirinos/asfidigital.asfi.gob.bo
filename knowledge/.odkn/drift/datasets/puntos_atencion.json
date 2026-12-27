@@ -1,0 +1,21 @@
+{
+  "checked_at": "2026-04-04T00:00:00Z",
+  "concept_id": "datasets/puntos_atencion",
+  "distributions": [
+    {
+      "observed_profile": {
+        "byte_size": 6659097,
+        "observed_temporal": {
+          "end": "2026-04-02T22:34:38Z",
+          "start": "2011-10-13T16:01:00Z"
+        },
+        "profiled_at": "2026-04-04T00:00:00Z",
+        "row_count": 11814
+      },
+      "target_ref": "https://raw.githubusercontent.com/andres-chirinos/asfidigital.asfi.gob.bo/main/data/processed/puntos_atencion.csv",
+      "target_sha256": "f5b8e2904d548384cbba3fec07668c1eaba629e79923c17dee2618d27391b476"
+    }
+  ],
+  "evidence_class": "observed_attestation",
+  "status": "ok"
+}

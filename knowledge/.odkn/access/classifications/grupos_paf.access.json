@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.4",
+  "concept_id": "classifications/grupos_paf",
+  "resources": [
+    {
+      "id": "grupos-paf-csv",
+      "access_kind": "tabular-descriptor",
+      "distribution_ref": "classifications/grupos_paf.csv",
+      "contract_ref": "classifications/grupos_paf.schema.json",
+      "connector_id": "duckdb-tabular",
+      "capabilities": [
+        "read",
+        "filter"
+      ],
+      "max_bytes_hint": 1048576
+    }
+  ]
+}

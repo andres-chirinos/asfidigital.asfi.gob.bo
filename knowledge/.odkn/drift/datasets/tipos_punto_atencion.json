@@ -1,0 +1,17 @@
+{
+  "checked_at": "2026-04-04T00:00:00Z",
+  "concept_id": "datasets/tipos_punto_atencion",
+  "distributions": [
+    {
+      "observed_profile": {
+        "byte_size": 2961,
+        "profiled_at": "2026-04-04T00:00:00Z",
+        "row_count": 31
+      },
+      "target_ref": "https://raw.githubusercontent.com/andres-chirinos/asfidigital.asfi.gob.bo/main/data/processed/tipos_punto_atencion.csv",
+      "target_sha256": "5af3f2a6b82f2b5996b85f6d75ec2c5d2b31ada3cc887c4376e356b42fa9c758"
+    }
+  ],
+  "evidence_class": "observed_attestation",
+  "status": "ok"
+}

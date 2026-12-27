@@ -1,0 +1,267 @@
+{
+  "fields": [
+    {
+      "name": "codigoPAF",
+      "type": "integer",
+      "description": "Identificador único del punto de atención financiera (PAF) en ASFI; clave primaria tras deduplicación compuesta.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "numeroSucursal",
+      "type": "integer",
+      "description": "Número correlativo de sucursal o punto asignado dentro de la entidad financiera.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "codigoEntidad",
+      "type": "integer",
+      "description": "Identificador oficial de la entidad financiera supervisada (clave foránea a entidades_mercado.codEntidad).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "entidad",
+      "type": "string",
+      "description": "Razón social de la entidad financiera titular del punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tentidadSigla",
+      "type": "string",
+      "description": "Sigla de la entidad financiera con espacios extremos normalizados.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "centidadTipo",
+      "type": "integer",
+      "description": "Código numérico del tipo de entidad financiera (corresponde a entidades_mercado.centidad_tipo).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tipoPAF",
+      "type": "string",
+      "description": "Categoría macro del PAF: C (cajero automático/autoservicio) o S (oficina/sucursal/corresponsal).",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "C",
+          "S"
+        ]
+      }
+    },
+    {
+      "name": "cgrupo",
+      "type": "string",
+      "description": "Código del grupo funcional de PAF (clave foránea lógica a grupos_paf).",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "AF",
+          "AM",
+          "CA",
+          "OC",
+          "OE",
+          "SU",
+          "VC"
+        ]
+      }
+    },
+    {
+      "name": "desGrupo",
+      "type": "string",
+      "description": "Descripción oficial del grupo funcional del punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "ctipoSucursal",
+      "type": "string",
+      "description": "Código normalizado (sin espacios finales) del subtipo de PAF (clave foránea a tipos_punto_atencion.ccodigo).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tdescripcion",
+      "type": "string",
+      "description": "Descripción oficial del subtipo de punto de atención financiera.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "cod_departamento",
+      "type": "string",
+      "description": "Código departamental ASFI (1 a 9) almacenado como cadena para cruces deterministas con crosswalk INE-DPA.",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      }
+    },
+    {
+      "name": "departamento",
+      "type": "string",
+      "description": "Nombre oficial normalizado del departamento de Bolivia (con acento en Potosí).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "departamento_raw",
+      "type": "string",
+      "description": "Nombre departamental original reportado por la API de ASFI antes de normalización ortográfica.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "fechaModificacion",
+      "type": "datetime",
+      "description": "Marca temporal UTC RFC 3339 de última modificación registrada por ASFI para el PAF.",
+      "format": "%Y-%m-%dT%H:%M:%SZ",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "estado",
+      "type": "boolean",
+      "description": "Indicador booleano de vigencia activa del punto de atención en el registro ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "latitud",
+      "type": "number",
+      "description": "Latitud WGS84 reconciliada del punto de atención (signo reparado cuando corresponde).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "longitud",
+      "type": "number",
+      "description": "Longitud WGS84 reconciliada del punto de atención (signo reparado cuando corresponde).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "latitud_raw",
+      "type": "number",
+      "description": "Latitud WGS84 original sin modificar tal como fue entregada por la API de ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "longitud_raw",
+      "type": "number",
+      "description": "Longitud WGS84 original sin modificar tal como fue entregada por la API de ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "coordenada_reparada",
+      "type": "boolean",
+      "description": "Bandera de auditoría verdadera cuando (+lat, +lon) fue reparado determinísticamente a (-lat, -lon) dentro de Bolivia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "coordenada_fuera_bolivia",
+      "type": "boolean",
+      "description": "Bandera de cuarentena geoespacial verdadera cuando ni (lat, lon) ni (-lat, -lon) caen dentro del bbox de Bolivia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "html_direccion",
+      "type": "string",
+      "description": "Dirección física extraída y normalizada desde la ficha HTML publicada por ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "html_telefono",
+      "type": "string",
+      "description": "Número telefónico parseado desde la ficha HTML de ASFI; vacío/nulo cuando no está declarado.",
+      "constraints": {
+        "required": false
+      }
+    },
+    {
+      "name": "html_horarios_json",
+      "type": "string",
+      "description": "Arreglo JSON compacto con las líneas de horarios de atención parseadas de la ficha HTML.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "slug_paf",
+      "type": "string",
+      "description": "Identificador ASCII legible y único en kebab-case generado para el punto de atención.",
+      "constraints": {
+        "required": true
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "codigoPAF"
+  ],
+  "foreignKeys": [
+    {
+      "fields": [
+        "codigoEntidad"
+      ],
+      "reference": {
+        "resource": "entidades_mercado",
+        "fields": [
+          "codEntidad"
+        ]
+      }
+    },
+    {
+      "fields": [
+        "ctipoSucursal"
+      ],
+      "reference": {
+        "resource": "tipos_punto_atencion",
+        "fields": [
+          "ccodigo"
+        ]
+      }
+    }
+  ]
+}

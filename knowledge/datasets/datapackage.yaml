@@ -1,0 +1,42 @@
+$schema: https://datapackage.org/profiles/2.0/datapackage.json
+name: asfidigital-datasets
+title: ASFI Digital Bolivia — Datasets Reconciliados
+description: Paquete tabular Frictionless v2.0 con los 3 conjuntos reconciliados de ASFI Digital Bolivia.
+version: 1.0.0
+licenses:
+- name: CC-BY-4.0
+  title: Creative Commons Attribution 4.0 International
+  path: https://creativecommons.org/licenses/by/4.0/
+resources:
+- name: puntos_atencion
+  title: Puntos de Atención Financiera (PAF) de Bolivia
+  description: Catálogo reconciliado de puntos de atención financiera supervisados por ASFI en Bolivia.
+  path: puntos_atencion.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 6659097
+  hash: sha256:f5b8e2904d548384cbba3fec07668c1eaba629e79923c17dee2618d27391b476
+  schema: puntos_atencion.schema.json
+- name: entidades_mercado
+  title: Entidades Financieras Supervisadas de Bolivia
+  description: Padrón de entidades financieras supervisadas por la ASFI con clasificación tipada de tipo
+    de entidad.
+  path: entidades_mercado.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 30400
+  hash: sha256:07881abc08429e60c05b069c8bd0d531fa4badafc7ef89e28137685e0bf61e9c
+  schema: entidades_mercado.schema.json
+- name: tipos_punto_atencion
+  title: Catálogo de Tipos de Punto de Atención Financiera
+  description: Nomenclatura oficial de subtipos y grupos funcionales de puntos de atención financiera
+    definidos por ASFI.
+  path: tipos_punto_atencion.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 2961
+  hash: sha256:5af3f2a6b82f2b5996b85f6d75ec2c5d2b31ada3cc887c4376e356b42fa9c758
+  schema: tipos_punto_atencion.schema.json

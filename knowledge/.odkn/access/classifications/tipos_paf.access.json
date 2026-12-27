@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.4",
+  "concept_id": "classifications/tipos_paf",
+  "resources": [
+    {
+      "id": "tipos-paf-csv",
+      "access_kind": "tabular-descriptor",
+      "distribution_ref": "classifications/tipos_paf.csv",
+      "contract_ref": "classifications/tipos_paf.schema.json",
+      "connector_id": "duckdb-tabular",
+      "capabilities": [
+        "read",
+        "filter"
+      ],
+      "max_bytes_hint": 1048576
+    }
+  ]
+}

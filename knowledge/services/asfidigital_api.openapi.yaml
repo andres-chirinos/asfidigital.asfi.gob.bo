@@ -1,0 +1,200 @@
+openapi: 3.1.0
+info:
+  title: ASFI Digital Bolivia — API de Búsqueda de Puntos de Atención Financiera
+  version: 1.0.0
+  description: Contrato OpenAPI 3.1.0 del servicio público REST de ASFI Digital Bolivia para la consulta
+    de Puntos de Atención Financiera (PAF) por departamento, entidad financiera supervisada y grupo funcional.
+  license:
+    name: CC-BY-4.0
+    identifier: CC-BY-4.0
+servers:
+- url: https://asfidigitalapi.asfi.gob.bo
+  description: Servidor público de producción de ASFI Digital Bolivia
+security:
+- AsfiApiKey: []
+paths:
+  /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}:
+    get:
+      operationId: buscarPuntosAtencion
+      summary: Buscar Puntos de Atención Financiera por departamento, entidad y grupo
+      description: Retorna los PAF registrados para una combinación de departamento ASFI (1..9), código
+        de entidad financiera y grupo funcional de PAF. Requiere cabecera apikey y consumo secuencial
+        cortés (concurrency=1).
+      parameters:
+      - name: cod_departamento
+        in: path
+        required: true
+        description: Código departamental ASFI (1 Chuquisaca a 9 Pando).
+        schema:
+          type: string
+          enum:
+          - '1'
+          - '2'
+          - '3'
+          - '4'
+          - '5'
+          - '6'
+          - '7'
+          - '8'
+          - '9'
+      - name: cod_entidad
+        in: path
+        required: true
+        description: Identificador numérico de la entidad financiera (entidades_mercado.codEntidad).
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: cgrupo
+        in: path
+        required: true
+        description: Código del grupo funcional de punto de atención.
+        schema:
+          type: string
+          enum:
+          - AF
+          - AM
+          - CA
+          - OC
+          - OE
+          - SU
+          - VC
+      responses:
+        '200':
+          description: Lista de puntos de atención o sobre JSON con propiedad content.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: array
+                  items:
+                    $ref: '#/components/schemas/PuntoAtencionAPIItem'
+                - $ref: '#/components/schemas/BusquedaPAFEnvelope'
+        '204':
+          description: Sin resultados para la combinación consultada.
+        '401':
+          description: Cabecera apikey ausente o inválida.
+        '403':
+          description: Acceso denegado por política del gateway ASFI.
+        '404':
+          description: Combinación sin puntos de atención registrados.
+        '429':
+          description: Límite de tasa excedido; respetar cabecera Retry-After.
+        '500':
+          description: Error interno transitorio del servidor ASFI.
+        '502':
+          description: Error de pasarela transitorio (Bad Gateway).
+        '503':
+          description: Servicio temporalmente no disponible.
+        '504':
+          description: Tiempo de espera agotado en pasarela.
+components:
+  securitySchemes:
+    AsfiApiKey:
+      type: apiKey
+      in: header
+      name: apikey
+      description: Clave de acceso al API gateway de ASFI Digital (inyectada vía variable de entorno ASFI_API_KEY).
+  schemas:
+    BusquedaPAFEnvelope:
+      type: object
+      description: Sobre opcional retornado por el endpoint cuando envuelve la lista en content.
+      properties:
+        content:
+          type:
+          - array
+          - 'null'
+          description: Arreglo de registros PAF o nulo cuando no existen registros.
+          items:
+            $ref: '#/components/schemas/PuntoAtencionAPIItem'
+    PuntoAtencionAPIItem:
+      type: object
+      description: Registro nativo de un punto de atención financiera retornado por la API de ASFI Digital.
+      required:
+      - codigoPAF
+      - numeroSucursal
+      - codigoEntidad
+      - entidad
+      - fechaModificacion
+      - estado
+      - latitud
+      - longitud
+      - contenidoHTML
+      - tipoPAF
+      - departamento
+      - centidadTipo
+      - desGrupo
+      - tdescripcion
+      - cgrupo
+      - tentidadSigla
+      - ctipoSucursal
+      properties:
+        codigoPAF:
+          type: integer
+          format: int64
+          description: Identificador único del PAF.
+        numeroSucursal:
+          type: integer
+          format: int64
+          description: Número de sucursal.
+        codigoEntidad:
+          type: integer
+          format: int64
+          description: Código oficial de entidad financiera.
+        entidad:
+          type: string
+          description: Razón social de la entidad.
+        fechaModificacion:
+          type: string
+          format: date-time
+          description: Fecha de última modificación reportada por ASFI.
+        estado:
+          type: boolean
+          description: Estado de vigencia del punto de atención.
+        latitud:
+          type: number
+          format: double
+          description: Latitud WGS84 cruda.
+        longitud:
+          type: number
+          format: double
+          description: Longitud WGS84 cruda.
+        contenidoHTML:
+          type: string
+          description: Ficha HTML cruda con dirección, teléfono y horarios.
+        tipoPAF:
+          type: string
+          enum:
+          - C
+          - S
+          description: Tipo macro de punto (C o S).
+        departamento:
+          type: string
+          description: Nombre de departamento reportado (puede omitir tilde en Potosi).
+        centidadTipo:
+          type: integer
+          format: int64
+          description: Código numérico de tipo de entidad.
+        desGrupo:
+          type: string
+          description: Descripción del grupo funcional.
+        tdescripcion:
+          type: string
+          description: Descripción del subtipo de PAF.
+        cgrupo:
+          type: string
+          enum:
+          - AF
+          - AM
+          - CA
+          - OC
+          - OE
+          - SU
+          - VC
+          description: Código de grupo funcional.
+        tentidadSigla:
+          type: string
+          description: Sigla de entidad (puede incluir espacios finales).
+        ctipoSucursal:
+          type: string
+          description: Código de subtipo de PAF (puede incluir espacios finales).

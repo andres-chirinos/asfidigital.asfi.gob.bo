@@ -1,0 +1,17 @@
+{
+  "checked_at": "2026-04-04T00:00:00Z",
+  "concept_id": "classifications/departamentos_asfi",
+  "distributions": [
+    {
+      "observed_profile": {
+        "byte_size": 1130,
+        "profiled_at": "2026-04-04T00:00:00Z",
+        "row_count": 9
+      },
+      "target_ref": "classifications/departamentos_asfi.csv",
+      "target_sha256": "bb82f96b35cb788600ad6d943d5967784935c449acd5dbc3b0dc0e4e5fa3d84f"
+    }
+  ],
+  "evidence_class": "observed_attestation",
+  "status": "ok"
+}

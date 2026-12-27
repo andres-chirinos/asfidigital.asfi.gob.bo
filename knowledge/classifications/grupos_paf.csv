@@ -1,0 +1,8 @@
+code,label,valid_from,valid_to,notes
+AF,Agencia Fija,2011-10-13,,
+AM,Agencia Móvil,2011-10-13,,
+CA,Cajero Automático,2011-10-13,,
+OC,Oficina Central,2011-10-13,,
+OE,Oficina Externa,2011-10-13,,
+SU,Sucursal,2011-10-13,,
+VC,Ventanilla de Cobranza,2011-10-13,,

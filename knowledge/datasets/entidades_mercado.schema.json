@@ -1,0 +1,91 @@
+{
+  "fields": [
+    {
+      "name": "codEntidad",
+      "type": "integer",
+      "description": "Identificador único de la entidad financiera supervisada por ASFI (clave primaria).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "codEnvio",
+      "type": "string",
+      "description": "Código institucional de envío de información regulatoria asignado por ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "razonSocial",
+      "type": "string",
+      "description": "Razón social legal completa de la entidad financiera supervisada.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "sigla",
+      "type": "string",
+      "description": "Sigla oficial de la entidad con espacios extremos normalizados.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "estadoRegistro",
+      "type": "string",
+      "description": "Código de estado de registro en el padrón ASFI (A = activo).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tipo_entidad_codigo",
+      "type": "string",
+      "description": "Código alfanumérico de tipo de entidad (patrón T###) parseado desde tipoEntidad.",
+      "constraints": {
+        "required": true,
+        "pattern": "^T\\d{3}$"
+      }
+    },
+    {
+      "name": "centidad_tipo",
+      "type": "integer",
+      "description": "Código numérico de tipo de entidad correspondiente a puntos_atencion.centidadTipo.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tipo_entidad_nombre",
+      "type": "string",
+      "description": "Denominación oficial del tipo de entidad financiera supervisada.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tipo_entidad_estado",
+      "type": "string",
+      "description": "Estado del catálogo del tipo de entidad en ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "tipo_entidad_vigente",
+      "type": "boolean",
+      "description": "Indicador booleano de vigencia del tipo de entidad financiera.",
+      "constraints": {
+        "required": true
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "codEntidad"
+  ]
+}

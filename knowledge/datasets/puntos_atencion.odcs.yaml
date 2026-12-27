@@ -1,0 +1,160 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: asfidigital-puntos-atencion
+name: Puntos de Atención Financiera (PAF) de Bolivia
+version: 1.0.0
+status: active
+domain: sistema-financiero-bolivia
+dataProduct: asfidigital-asfi-gob-bo
+description:
+  purpose: Catálogo reconciliado de puntos de atención financiera supervisados por ASFI en Bolivia.
+  limitations: Corte estático reconciliado (2026-04-04) del portal público ASFI Digital; no sustituye
+    certificados regulatorios en tiempo real.
+  usage: Consumo analítico, geoespacial e interoperabilidad DataMesh bajo licencia CC-BY-4.0 (TLP:CLEAR).
+schema:
+- name: puntos_atencion
+  physicalType: csv
+  description: Catálogo reconciliado de puntos de atención financiera supervisados por ASFI en Bolivia.
+  properties:
+  - name: codigoPAF
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Identificador único del punto de atención financiera (PAF) en ASFI; clave primaria tras
+      deduplicación compuesta.
+  - name: numeroSucursal
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Número correlativo de sucursal o punto asignado dentro de la entidad financiera.
+  - name: codigoEntidad
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Identificador oficial de la entidad financiera supervisada (clave foránea a entidades_mercado.codEntidad).
+  - name: entidad
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Razón social de la entidad financiera titular del punto de atención.
+  - name: tentidadSigla
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Sigla de la entidad financiera con espacios extremos normalizados.
+  - name: centidadTipo
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Código numérico del tipo de entidad financiera (corresponde a entidades_mercado.centidad_tipo).
+  - name: tipoPAF
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: 'Categoría macro del PAF: C (cajero automático/autoservicio) o S (oficina/sucursal/corresponsal).'
+  - name: cgrupo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código del grupo funcional de PAF (clave foránea lógica a grupos_paf).
+  - name: desGrupo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Descripción oficial del grupo funcional del punto de atención.
+  - name: ctipoSucursal
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código normalizado (sin espacios finales) del subtipo de PAF (clave foránea a tipos_punto_atencion.ccodigo).
+  - name: tdescripcion
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Descripción oficial del subtipo de punto de atención financiera.
+  - name: cod_departamento
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código departamental ASFI (1 a 9) almacenado como cadena para cruces deterministas con
+      crosswalk INE-DPA.
+  - name: departamento
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Nombre oficial normalizado del departamento de Bolivia (con acento en Potosí).
+  - name: departamento_raw
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Nombre departamental original reportado por la API de ASFI antes de normalización ortográfica.
+  - name: fechaModificacion
+    logicalType: string
+    physicalType: TIMESTAMP
+    required: true
+    description: Marca temporal UTC RFC 3339 de última modificación registrada por ASFI para el PAF.
+    logicalTypeOptions:
+      format: date-time
+  - name: estado
+    logicalType: boolean
+    physicalType: BOOLEAN
+    required: true
+    description: Indicador booleano de vigencia activa del punto de atención en el registro ASFI.
+  - name: latitud
+    logicalType: number
+    physicalType: DOUBLE
+    required: true
+    description: Latitud WGS84 reconciliada del punto de atención (signo reparado cuando corresponde).
+  - name: longitud
+    logicalType: number
+    physicalType: DOUBLE
+    required: true
+    description: Longitud WGS84 reconciliada del punto de atención (signo reparado cuando corresponde).
+  - name: latitud_raw
+    logicalType: number
+    physicalType: DOUBLE
+    required: true
+    description: Latitud WGS84 original sin modificar tal como fue entregada por la API de ASFI.
+  - name: longitud_raw
+    logicalType: number
+    physicalType: DOUBLE
+    required: true
+    description: Longitud WGS84 original sin modificar tal como fue entregada por la API de ASFI.
+  - name: coordenada_reparada
+    logicalType: boolean
+    physicalType: BOOLEAN
+    required: true
+    description: Bandera de auditoría verdadera cuando (+lat, +lon) fue reparado determinísticamente a
+      (-lat, -lon) dentro de Bolivia.
+  - name: coordenada_fuera_bolivia
+    logicalType: boolean
+    physicalType: BOOLEAN
+    required: true
+    description: Bandera de cuarentena geoespacial verdadera cuando ni (lat, lon) ni (-lat, -lon) caen
+      dentro del bbox de Bolivia.
+  - name: html_direccion
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Dirección física extraída y normalizada desde la ficha HTML publicada por ASFI.
+  - name: html_telefono
+    logicalType: string
+    physicalType: VARCHAR
+    required: false
+    description: Número telefónico parseado desde la ficha HTML de ASFI; vacío/nulo cuando no está declarado.
+  - name: html_horarios_json
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Arreglo JSON compacto con las líneas de horarios de atención parseadas de la ficha HTML.
+  - name: slug_paf
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Identificador ASCII legible y único en kebab-case generado para el punto de atención.
+slaProperties:
+- property: freshness
+  value: 90
+  unit: days
+  driver: analytics
+  description: Actualización periódica por corte reproducible desde asfidigital.asfi.gob.bo.

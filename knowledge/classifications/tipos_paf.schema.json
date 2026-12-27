@@ -1,0 +1,67 @@
+{
+  "fields": [
+    {
+      "name": "code",
+      "type": "string",
+      "description": "Código oficial del subtipo de PAF (p. ej. C01, S03).",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "parent_code",
+      "type": "string",
+      "description": "Código del grupo funcional padre (grupos_paf.code).",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "AF",
+          "AM",
+          "CA",
+          "OC",
+          "OE",
+          "SU",
+          "VC"
+        ]
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "description": "Nombre corto oficial del subtipo de PAF.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "description": "Descripción normativa del subtipo de PAF.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_from",
+      "type": "date",
+      "description": "Inicio inclusivo de vigencia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_to",
+      "type": "date",
+      "description": "Fin exclusivo de vigencia; vacío indica vigente.",
+      "constraints": {
+        "required": false
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "code"
+  ]
+}
