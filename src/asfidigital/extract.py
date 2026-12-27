@@ -15,13 +15,15 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from bs4 import BeautifulSoup, NavigableString
 
 ASFI_PORTAL_URL = "https://asfidigital.asfi.gob.bo/"
 ASFI_BASE_URL = "https://asfidigitalapi.asfi.gob.bo"
+ENTIDADES_MERCADO_PATH = "/api/v1/entidadesMercado"
+PAF_TIPOS_PATH = "/api/v1/puntosAtencion/tipos"
 PAF_BUSQUEDA_PATH = (
     "/api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}"
 )
@@ -60,6 +62,23 @@ RAW_SNAPSHOT_FILES: tuple[str, ...] = (
     "entidades_mercado.csv",
     "puntosAtencion_busqueda_completo.csv",
     "puntosAtencion_tipos.csv",
+)
+
+ENTIDADES_RAW_FIELDNAMES: tuple[str, ...] = (
+    "codEntidad",
+    "codEnvio",
+    "razonSocial",
+    "sigla",
+    "estadoRegistro",
+    "tipoEntidad",
+)
+
+TIPOS_RAW_FIELDNAMES: tuple[str, ...] = (
+    "desGrupo",
+    "ccodigo",
+    "tdescripcion",
+    "tnombre",
+    "cgrupo",
 )
 
 EXTRACTED_PAF_FIELDNAMES: tuple[str, ...] = (
@@ -124,6 +143,15 @@ class ExtractConfig:
     fail_fast: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.base_url, str) or not self.base_url.strip():
+            raise ValueError(
+                f"base_url must be a non-empty http:// or https:// URL (got {self.base_url!r})."
+            )
+        parsed_base = urlparse(self.base_url.strip())
+        if parsed_base.scheme not in ("http", "https") or not parsed_base.netloc:
+            raise ValueError(
+                f"base_url must be a valid http:// or https:// URL (got {self.base_url!r})."
+            )
         if isinstance(self.concurrency, bool) or self.concurrency != 1:
             raise ValueError(
                 f"Polite extraction requires concurrency=1 (got {self.concurrency})."
@@ -639,6 +667,57 @@ def _safe_int(value: Any) -> int | None:
     return None
 
 
+def _validate_target_directory(path: Path, label: str) -> None:
+    """Ensure neither path nor any existing ancestor is a regular file."""
+    for candidate in (path, *path.parents):
+        if candidate.exists() and not candidate.is_dir():
+            raise ValueError(f"{label} is not a directory: {candidate}")
+
+
+def _write_entidades_csv(path: Path, items: Sequence[Mapping[str, Any]]) -> None:
+    """Write fetched entidadesMercado records as UTF-8 no-BOM LF CSV."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=list(ENTIDADES_RAW_FIELDNAMES),
+            extrasaction="ignore",
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        for item in items:
+            row: dict[str, Any] = {}
+            for key in ENTIDADES_RAW_FIELDNAMES:
+                val = item.get(key)
+                if val is None:
+                    row[key] = ""
+                elif key == "tipoEntidad" and isinstance(val, (dict, list)):
+                    row[key] = repr(val)
+                else:
+                    row[key] = val
+            writer.writerow(row)
+
+
+def _write_tipos_csv(path: Path, items: Sequence[Mapping[str, Any]]) -> None:
+    """Write fetched puntosAtencion/tipos records as UTF-8 no-BOM LF CSV."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=list(TIPOS_RAW_FIELDNAMES),
+            extrasaction="ignore",
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        for item in items:
+            writer.writerow(
+                {
+                    key: ("" if item.get(key) is None else item.get(key))
+                    for key in TIPOS_RAW_FIELDNAMES
+                }
+            )
+
+
 class ASFIExtractor:
     """Polite, sequential, cache-backed ASFI Digital API extractor."""
 
@@ -683,13 +762,23 @@ class ASFIExtractor:
         return key.strip()
 
     def _build_url(self, cod_dept: str, cod_entidad: int, cgrupo: str) -> str:
-        base = self.config.base_url.rstrip("/")
+        base = self.config.base_url.strip().rstrip("/")
         path = PAF_BUSQUEDA_PATH.format(
             cod_departamento=quote(str(cod_dept), safe=""),
             cod_entidad=quote(str(cod_entidad), safe=""),
             cgrupo=quote(str(cgrupo), safe=""),
         )
         return f"{base}{path}"
+
+    def fetch_entidades(self) -> list[dict[str, Any]]:
+        """Fetch market entities catalog from /api/v1/entidadesMercado."""
+        base = self.config.base_url.strip().rstrip("/")
+        return self._get_json(f"{base}{ENTIDADES_MERCADO_PATH}")
+
+    def fetch_tipos(self) -> list[dict[str, Any]]:
+        """Fetch PAF types catalog from /api/v1/puntosAtencion/tipos."""
+        base = self.config.base_url.strip().rstrip("/")
+        return self._get_json(f"{base}{PAF_TIPOS_PATH}")
 
     def _cache_file_path(
         self, cod_dept: str, cod_entidad: int, cgrupo: str
@@ -869,26 +958,65 @@ class ASFIExtractor:
         departamentos: Sequence[str] | None = None,
         entidades: Sequence[int] | None = None,
         grupos: Sequence[str] | None = None,
+        refresh_catalogs: bool = False,
     ) -> ExtractSummary:
-        """Run sequential extraction across (departamento, entidad, grupo) combinations."""
+        """Run sequential extraction across catalogs and (departamento, entidad, grupo) combinations."""
+        _validate_target_directory(raw_dir, "Raw/output directory path")
+        target_csv = output_csv or (raw_dir / "puntosAtencion_busqueda_completo.csv")
+        if target_csv.exists() and target_csv.is_dir():
+            raise ValueError(f"Output CSV path is a directory: {target_csv}")
+        _validate_target_directory(target_csv.parent, "Output CSV parent path")
+
         entidades_csv = raw_dir / "entidades_mercado.csv"
         tipos_csv = raw_dir / "puntosAtencion_tipos.csv"
 
+        need_fetch_entidades = entidades is None and (
+            refresh_catalogs or not entidades_csv.is_file()
+        )
+        need_fetch_tipos = grupos is None and (
+            refresh_catalogs or not tipos_csv.is_file()
+        )
+
+        if need_fetch_entidades or need_fetch_tipos:
+            self._resolve_api_key()
+
+        start_requests = self._http_requests
+
+        fetched_entidades: list[dict[str, Any]] | None = None
         if entidades is not None:
             entidad_ids = sorted({int(e) for e in entidades})
-        else:
+        elif not need_fetch_entidades:
             with entidades_csv.open("r", encoding="utf-8", newline="") as fh:
                 entidad_ids = sorted(
                     {int(row["codEntidad"]) for row in csv.DictReader(fh)}
                 )
+        else:
+            fetched_entidades = self.fetch_entidades()
+            entidad_ids = sorted(
+                {
+                    ent_id
+                    for row in fetched_entidades
+                    if (ent_id := _safe_int(row.get("codEntidad"))) is not None
+                }
+            )
 
+        fetched_tipos: list[dict[str, Any]] | None = None
         if grupos is not None:
             grupo_codes = sorted({str(g).strip() for g in grupos})
-        else:
+        elif not need_fetch_tipos:
             with tipos_csv.open("r", encoding="utf-8", newline="") as fh:
                 grupo_codes = sorted(
                     {row["cgrupo"].strip() for row in csv.DictReader(fh)}
                 )
+        else:
+            fetched_tipos = self.fetch_tipos()
+            grupo_codes = sorted(
+                {
+                    grp
+                    for row in fetched_tipos
+                    if (grp := str(row.get("cgrupo", "")).strip())
+                }
+            )
 
         dept_codes = (
             list(dict.fromkeys(str(d).strip() for d in departamentos))
@@ -903,6 +1031,19 @@ class ASFIExtractor:
             for grp in grupo_codes
         ]
 
+        # Validate API key before the loop if any combination requires live HTTP.
+        if combinations:
+            needs_live_combo = any(
+                not (
+                    self.config.use_cache
+                    and (cp := self._cache_file_path(d, e, g)) is not None
+                    and cp.is_file()
+                )
+                for d, e, g in combinations
+            )
+            if needs_live_combo:
+                self._resolve_api_key()
+
         cache_hits = 0
         successful = 0
         failed = 0
@@ -911,8 +1052,7 @@ class ASFIExtractor:
         duplicate_skipped = 0
         kept_by_paf: dict[int, dict[str, Any]] = {}
         fallback_rows: list[dict[str, Any]] = []
-
-        start_requests = self._http_requests
+        last_request_error: ASFIRequestError | None = None
 
         for cod_dept, cod_entidad, cgrupo in combinations:
             try:
@@ -921,8 +1061,9 @@ class ASFIExtractor:
                 )
             except ASFIAuthError:
                 raise
-            except ASFIRequestError:
+            except ASFIRequestError as exc:
                 failed += 1
+                last_request_error = exc
                 if self.config.fail_fast:
                     raise
                 continue
@@ -956,9 +1097,19 @@ class ASFIExtractor:
                 else:
                     kept_by_paf[paf_id] = enriched
 
+        if combinations and successful == 0 and failed > 0:
+            raise ASFIRequestError(
+                f"All {failed} ASFI API combination requests failed "
+                f"(last error: {last_request_error})"
+            ) from last_request_error
+
         ordered_rows = [kept_by_paf[k] for k in sorted(kept_by_paf)] + fallback_rows
 
-        target_csv = output_csv or (raw_dir / "puntosAtencion_busqueda_completo.csv")
+        if fetched_entidades is not None:
+            _write_entidades_csv(entidades_csv, fetched_entidades)
+        if fetched_tipos is not None:
+            _write_tipos_csv(tipos_csv, fetched_tipos)
+
         target_csv.parent.mkdir(parents=True, exist_ok=True)
         with target_csv.open("w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(

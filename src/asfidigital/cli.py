@@ -11,6 +11,7 @@ import click
 
 from asfidigital import __version__
 from asfidigital.extract import (
+    ASFI_BASE_URL,
     ASFIAuthError,
     ASFIExtractor,
     ASFIRequestError,
@@ -35,16 +36,27 @@ def main() -> None:
 @main.command("extract")
 @click.option(
     "--raw-dir",
+    "--output-dir",
+    "raw_dir",
     type=click.Path(path_type=Path),
     default=Path("data/raw"),
     show_default=True,
-    help="Directory containing entidades_mercado.csv and puntosAtencion_tipos.csv.",
+    help="Target directory for raw CSV snapshots and manifest.json.",
 )
 @click.option(
     "--output",
     type=click.Path(path_type=Path),
     default=None,
     help="Output CSV path (defaults to <raw-dir>/puntosAtencion_busqueda_completo.csv).",
+)
+@click.option(
+    "--base-url",
+    type=str,
+    default=None,
+    help=(
+        "Base URL for the ASFI API (defaults to ASFI_BASE_URL / ASFI_API_BASE_URL "
+        f"environment variable or {ASFI_BASE_URL})."
+    ),
 )
 @click.option(
     "--cache-dir",
@@ -75,6 +87,8 @@ def main() -> None:
 )
 @click.option(
     "--max-retries",
+    "--retries",
+    "max_retries",
     type=int,
     default=DEFAULT_MAX_RETRIES,
     show_default=True,
@@ -114,6 +128,7 @@ def main() -> None:
 def extract_cmd(
     raw_dir: Path,
     output: Path | None,
+    base_url: str | None,
     cache_dir: Path | None,
     api_key: str | None,
     delay: float,
@@ -130,10 +145,20 @@ def extract_cmd(
     raw_key = api_key if api_key is not None else os.environ.get("ASFI_API_KEY")
     cleaned_key = raw_key.strip() if isinstance(raw_key, str) else ""
     api_key_configured = bool(cleaned_key)
+    resolved_base_url = (
+        base_url
+        if base_url is not None
+        else (
+            os.environ.get("ASFI_BASE_URL")
+            or os.environ.get("ASFI_API_BASE_URL")
+            or ASFI_BASE_URL
+        )
+    )
 
     try:
         config = ExtractConfig(
             api_key=cleaned_key or None,
+            base_url=resolved_base_url,
             delay_seconds=delay,
             timeout_seconds=timeout,
             max_retries=max_retries,
@@ -196,6 +221,7 @@ def extract_cmd(
             json.dumps(
                 {
                     "dry_run": True,
+                    "base_url": config.base_url,
                     "raw_dir": raw_dir.as_posix(),
                     "output": (
                         output or (raw_dir / "puntosAtencion_busqueda_completo.csv")
@@ -232,7 +258,7 @@ def extract_cmd(
                 entidades=entidad_ids,
                 grupos=grupo_codes,
             )
-    except (ValueError, FileNotFoundError, ASFIAuthError, ASFIRequestError) as exc:
+    except (ValueError, FileNotFoundError, OSError, ASFIAuthError, ASFIRequestError) as exc:
         raise click.ClickException(str(exc)) from exc
 
     click.echo(

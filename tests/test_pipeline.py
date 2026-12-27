@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import csv
+import http.server
 import json
 import math
 import re
 import shutil
+import socketserver
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1846,4 +1850,395 @@ def test_sub_millisecond_timestamp_consistency_and_strict_tipo_entidad(
     assert pq_dt.astimezone(timezone.utc) == datetime(
         2025, 6, 15, 14, 30, 45, tzinfo=timezone.utc
     )
+
+
+# =============================================================================
+# Group J — Full 3-Endpoint Ephemeral HTTPServer CLI Extraction & Failure Modes
+# =============================================================================
+
+
+class _ThreadingTestHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class _LocalMockASFIServer:
+    """Ephemeral 127.0.0.1:0 server mocking all 3 ASFI Digital endpoints."""
+
+    def __init__(
+        self,
+        *,
+        always_500: bool = False,
+        busqueda_always_500: bool = False,
+        malformed_json: bool = False,
+        stamping_trap: bool = False,
+        request_sleep: float = 0.005,
+    ) -> None:
+        self.always_500 = always_500
+        self.busqueda_always_500 = busqueda_always_500
+        self.malformed_json = malformed_json
+        self.stamping_trap = stamping_trap
+        self.request_sleep = request_sleep
+        self._lock = threading.Lock()
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self.requests: list[tuple[str, dict[str, str]]] = []
+        self._server: _ThreadingTestHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = 0
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def _payload_for(self, path: str) -> bytes:
+        if self.malformed_json:
+            return b"{invalid json"
+        low = path.lower()
+        if "entidadesmercado" in low:
+            return json.dumps(
+                [
+                    {
+                        "codEntidad": 19,
+                        "codEnvio": "E019",
+                        "razonSocial": "Banco Solidario S.A.",
+                        "sigla": "BSO ",
+                        "estadoRegistro": "A",
+                        "tipoEntidad": {
+                            "codTipo": "T001",
+                            "nombre": "Bancos Múltiples",
+                            "estadoRegistro": "A",
+                            "bvigente": True,
+                        },
+                    },
+                    {
+                        "codEntidad": 20,
+                        "codEnvio": "E020",
+                        "razonSocial": "Banco Ganadero S.A.",
+                        "sigla": "BGA",
+                        "estadoRegistro": "A",
+                        "tipoEntidad": {
+                            "codTipo": "T001",
+                            "nombre": "Bancos Múltiples",
+                            "estadoRegistro": "A",
+                            "bvigente": True,
+                        },
+                    },
+                ]
+            ).encode("utf-8")
+        if "tipos" in low:
+            return json.dumps(
+                [
+                    {
+                        "desGrupo": "Ventanilla de Cobranza",
+                        "ccodigo": "S04",
+                        "tdescripcion": "Ventanilla de Cobranza",
+                        "tnombre": "Ventanilla de Cobranza",
+                        "cgrupo": "VC",
+                    },
+                    {
+                        "desGrupo": "Sucursal",
+                        "ccodigo": "S02",
+                        "tdescripcion": "Sucursal",
+                        "tnombre": "Sucursal",
+                        "cgrupo": "SU",
+                    },
+                ]
+            ).encode("utf-8")
+        if "busqueda" in low:
+            canonical_paf = {
+                "codigoPAF": 19515,
+                "numeroSucursal": 1,
+                "codigoEntidad": 19,
+                "entidad": "Banco Solidario S.A.",
+                "fechaModificacion": "2026-04-01T12:00:00.000+0000",
+                "estado": True,
+                "latitud": -16.5,
+                "longitud": -68.15,
+                "contenidoHTML": "<strong>Dirección:</strong> Av. Camacho 100<br/><strong>Teléfono:</strong> 2-2222222",
+                "tipoPAF": "Ventanilla de Cobranza",
+                "departamento": "La Paz",
+                "centidadTipo": 1,
+                "desGrupo": "Ventanilla de Cobranza",
+                "tdescripcion": "Ventanilla de Cobranza",
+                "cgrupo": "VC",
+                "tentidadSigla": "BSO ",
+                "ctipoSucursal": "S04 ",
+            }
+            if self.stamping_trap:
+                return json.dumps({"content": [canonical_paf]}).encode("utf-8")
+            if "/19/" in path:
+                return json.dumps({"content": [canonical_paf]}).encode("utf-8")
+            return json.dumps({"content": []}).encode("utf-8")
+        return b"[]"
+
+    def __enter__(self) -> _LocalMockASFIServer:
+        parent = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                with parent._lock:
+                    parent.in_flight += 1
+                    parent.max_in_flight = max(parent.max_in_flight, parent.in_flight)
+                    parent.requests.append(
+                        (self.path, {k.lower(): v for k, v in self.headers.items()})
+                    )
+                try:
+                    if parent.request_sleep > 0:
+                        time.sleep(parent.request_sleep)
+                    if parent.always_500 or (
+                        parent.busqueda_always_500 and "busqueda" in self.path.lower()
+                    ):
+                        body = b'{"error": "server error"}'
+                        self.send_response(500)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    body = parent._payload_for(self.path)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                finally:
+                    with parent._lock:
+                        parent.in_flight -= 1
+
+        self._server = _ThreadingTestHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.02},
+            daemon=True,
+        )
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+            self._thread = None
+
+
+def test_cli_extract_3_endpoints_http_server_and_transform_roundtrip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "extracted_raw"
+    proc_dir = tmp_path / "processed"
+    monkeypatch.setenv("ASFI_API_KEY", "test-ephemeral-key")
+    monkeypatch.delenv("ASFI_BASE_URL", raising=False)
+    monkeypatch.delenv("ASFI_API_BASE_URL", raising=False)
+
+    runner = CliRunner()
+    with _LocalMockASFIServer() as srv:
+        res = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(out_dir),
+                "--base-url",
+                srv.base_url,
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+                "--dept",
+                "2",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        assert srv.max_in_flight == 1
+        assert len(srv.requests) >= 3
+        for _, hdrs in srv.requests:
+            assert hdrs.get("apikey") == "test-ephemeral-key"
+
+    for fname in (
+        "entidades_mercado.csv",
+        "puntosAtencion_tipos.csv",
+        "puntosAtencion_busqueda_completo.csv",
+        "manifest.json",
+    ):
+        assert (out_dir / fname).is_file(), f"Missing {fname}"
+
+    assert verify_raw_manifest(out_dir) == []
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert sorted(f["filename"] for f in manifest["files"]) == [
+        "entidades_mercado.csv",
+        "puntosAtencion_busqueda_completo.csv",
+        "puntosAtencion_tipos.csv",
+    ]
+
+    # Full extract -> transform round-trip verifies tipoEntidad repr serialization & manifest
+    transform_result = run_transform(
+        raw_dir=out_dir, processed_dir=proc_dir, verify_raw=True
+    )
+    assert transform_result.report["deduplication"]["kept_rows"] == 1
+    assert transform_result.report["normalization"]["tipo_entidad_parsed_rows"] == 2
+    assert all(transform_result.report["parity_checks"].values())
+
+
+def test_cli_extract_base_url_env_fallback_and_stamping_trap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "stamping_raw"
+    monkeypatch.setenv("ASFI_API_KEY", "stamping-key")
+    runner = CliRunner()
+
+    with _LocalMockASFIServer(stamping_trap=True) as srv:
+        monkeypatch.setenv("ASFI_BASE_URL", srv.base_url)
+        dry = runner.invoke(
+            cli_main,
+            ["extract", "--output-dir", str(out_dir), "--dry-run"],
+        )
+        assert dry.exit_code == 0, dry.output
+        assert json.loads(dry.output)["base_url"] == srv.base_url
+
+        res = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(out_dir),
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+                "--dept",
+                "2",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+
+    rows = _load_csv_dicts(out_dir / "puntosAtencion_busqueda_completo.csv")
+    assert len(rows) == 1
+    assert rows[0]["codigoPAF"] == "19515"
+    assert rows[0]["codigoEntidad"] == "19"
+    assert rows[0]["cgrupo"] == "VC"
+
+
+def test_cli_extract_failure_modes_never_write_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "fail-test-key")
+    runner = CliRunner()
+
+    # 1. Permanent HTTP 500 across all endpoints -> non-zero exit, no manifest.json
+    out_500 = tmp_path / "fail_500"
+    with _LocalMockASFIServer(always_500=True, request_sleep=0.0) as srv:
+        res_500 = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(out_500),
+                "--base-url",
+                srv.base_url,
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+                "--dept",
+                "2",
+            ],
+        )
+    assert res_500.exit_code != 0
+    assert "Traceback" not in res_500.output
+    assert not (out_500 / "manifest.json").exists()
+
+    # 2. Catalogs succeed, all busqueda combinations return HTTP 500 -> non-zero exit, no manifest.json
+    out_combo_500 = tmp_path / "fail_combo_500"
+    with _LocalMockASFIServer(busqueda_always_500=True, request_sleep=0.0) as srv:
+        res_combo = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(out_combo_500),
+                "--base-url",
+                srv.base_url,
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+                "--dept",
+                "2",
+            ],
+        )
+    assert res_combo.exit_code != 0
+    assert "Traceback" not in res_combo.output
+    assert not (out_combo_500 / "manifest.json").exists()
+
+    # 3. Malformed JSON -> non-zero exit, no manifest.json
+    out_bad_json = tmp_path / "fail_bad_json"
+    with _LocalMockASFIServer(malformed_json=True, request_sleep=0.0) as srv:
+        res_bad = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(out_bad_json),
+                "--base-url",
+                srv.base_url,
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+                "--dept",
+                "2",
+            ],
+        )
+    assert res_bad.exit_code != 0
+    assert "Traceback" not in res_bad.output
+    assert not (out_bad_json / "manifest.json").exists()
+
+    # 4. Regular file passed as --output-dir -> rejected before any HTTP call
+    blocker = tmp_path / "not_a_dir"
+    blocker.write_text("blocker\n", encoding="utf-8")
+    with _LocalMockASFIServer(request_sleep=0.0) as srv:
+        res_file = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--output-dir",
+                str(blocker),
+                "--base-url",
+                srv.base_url,
+                "--delay",
+                "0",
+                "--retries",
+                "1",
+            ],
+        )
+        assert res_file.exit_code != 0
+        assert "Traceback" not in res_file.output
+        assert srv.requests == []
+
+    # 5. Invalid base_url rejected
+    res_url = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--output-dir",
+            str(tmp_path / "bad_url"),
+            "--base-url",
+            "ftp://invalid.example",
+            "--dry-run",
+        ],
+    )
+    assert res_url.exit_code != 0
+    assert "Traceback" not in res_url.output
+
 
