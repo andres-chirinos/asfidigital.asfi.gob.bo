@@ -22,9 +22,11 @@ import pyarrow.parquet as pq
 import pytest
 from click.testing import CliRunner
 
+from asfidigital import ASFICacheError as ExportedASFICacheError
 from asfidigital.cli import main as cli_main
 from asfidigital.extract import (
     ASFIAuthError,
+    ASFICacheError,
     ASFIExtractor,
     ASFIRequestError,
     DEFAULT_DELAY_SECONDS,
@@ -2349,8 +2351,26 @@ def test_extractor_rejects_corrupted_and_tampered_cache_snapshots(
         ),
         ("truncated_json", "{truncated"),
         ("non_dict_root", "[]"),
-        ("null_items", json.dumps({"items": None, "raw_sha256": "a" * 64})),
-        ("non_dict_item", json.dumps({"items": ["not-a-dict"], "raw_sha256": "a" * 64})),
+        (
+            "null_items",
+            json.dumps(
+                {
+                    "query": {"cod_departamento": "2", "cod_entidad": 100, "cgrupo": "CA"},
+                    "items": None,
+                    "raw_sha256": "a" * 64,
+                }
+            ),
+        ),
+        (
+            "non_dict_item",
+            json.dumps(
+                {
+                    "query": {"cod_departamento": "2", "cod_entidad": 100, "cgrupo": "CA"},
+                    "items": ["not-a-dict"],
+                    "raw_sha256": "a" * 64,
+                }
+            ),
+        ),
     ]
 
     with httpx.Client(transport=transport) as client:
@@ -2911,3 +2931,392 @@ def test_transform_validation_guards_remaining_mismatches_and_nonzero_ms(
     assert pq_dt == datetime(2025, 6, 15, 14, 30, 45, 500_000, tzinfo=timezone.utc)
     gj = json.loads((ms_proc / "puntos_atencion.geojson").read_text(encoding="utf-8"))
     assert gj["features"][0]["properties"]["fechaModificacion"] == "2025-06-15T14:30:45.500Z"
+
+
+def test_multi_combo_cache_corruption_and_query_mismatch_abort_fail_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR1-I2-GAP-01: ASFICacheError aborts multi-combo extract_all/CLI even with fail_fast=False, and verifies query envelope."""
+    assert ExportedASFICacheError is ASFICacheError
+    assert issubclass(ASFICacheError, ASFIRequestError)
+
+    monkeypatch.setenv("ASFI_API_KEY", "cache-i2-key")
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    raw_dir = tmp_path / "raw"
+    _write_synthetic_catalogs(raw_dir)
+
+    valid_item = [
+        {
+            "codigoPAF": 8102,
+            "numeroSucursal": 1,
+            "codigoEntidad": 100,
+            "entidad": "Banco Demo S.A.",
+            "fechaModificacion": "2026-04-02T22:34:38.000+0000",
+            "estado": True,
+            "latitud": -16.5,
+            "longitud": -68.15,
+            "contenidoHTML": "<strong>Direccion:</strong> Calle 2",
+            "tipoPAF": "C",
+            "departamento": "La Paz",
+            "centidadTipo": 1,
+            "desGrupo": "Cajero Automático",
+            "tdescripcion": "Cajero Automático",
+            "cgrupo": "CA",
+            "tentidadSigla": "BMD",
+            "ctipoSucursal": "S05",
+        }
+    ]
+    import hashlib
+
+    valid_sha = hashlib.sha256(
+        json.dumps(
+            valid_item,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    # Combo 2 (dept=2) is completely valid in cache
+    (cache_dir / "paf_2_100_CA.json").write_text(
+        json.dumps(
+            {
+                "query": {"cod_departamento": "2", "cod_entidad": 100, "cgrupo": "CA"},
+                "items": valid_item,
+                "raw_sha256": valid_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Combo 1 (dept=1) has tampered raw_sha256
+    (cache_dir / "paf_1_100_CA.json").write_text(
+        json.dumps(
+            {
+                "query": {"cod_departamento": "1", "cod_entidad": 100, "cgrupo": "CA"},
+                "items": valid_item,
+                "raw_sha256": "0" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Python API with default fail_fast=False MUST still raise ASFICacheError and write nothing
+    cfg = ExtractConfig(
+        api_key="cache-i2-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        cache_dir=cache_dir,
+        use_cache=True,
+        fail_fast=False,
+    )
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    ) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFICacheError, match="raw_sha256 mismatch"):
+            ext.extract_all(
+                raw_dir,
+                departamentos=["1", "2"],
+                entidades=[100],
+                grupos=["CA"],
+            )
+    assert not (raw_dir / "puntosAtencion_busqueda_completo.csv").exists()
+    assert not (raw_dir / "manifest.json").exists()
+
+    # 2. CLI 2-combination run MUST exit non-zero cleanly without traceback and write nothing
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--raw-dir",
+            str(raw_dir),
+            "--cache-dir",
+            str(cache_dir),
+            "--delay",
+            "0",
+            "--retries",
+            "1",
+            "--dept",
+            "1",
+            "--dept",
+            "2",
+            "--entidad",
+            "100",
+            "--grupo",
+            "CA",
+        ],
+    )
+    assert res.exit_code != 0
+    assert "Error:" in res.output
+    assert "Traceback" not in res.output
+    assert res.exception is None or isinstance(res.exception, SystemExit)
+    assert not (raw_dir / "puntosAtencion_busqueda_completo.csv").exists()
+    assert not (raw_dir / "manifest.json").exists()
+
+    # 3. Truncated JSON in combo 1 also aborts 2-combo run fail-closed
+    (cache_dir / "paf_1_100_CA.json").write_text("{truncated", encoding="utf-8")
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    ) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFICacheError, match="Cache integrity check failed"):
+            ext.extract_all(
+                raw_dir,
+                departamentos=["1", "2"],
+                entidades=[100],
+                grupos=["CA"],
+            )
+    assert not (raw_dir / "puntosAtencion_busqueda_completo.csv").exists()
+    assert not (raw_dir / "manifest.json").exists()
+
+    # 4. Swapped-query cache file (valid raw_sha256 for items, mismatched query metadata)
+    (cache_dir / "paf_2_100_CA.json").write_text(
+        json.dumps(
+            {
+                "query": {"cod_departamento": "1", "cod_entidad": 100, "cgrupo": "CA"},
+                "items": valid_item,
+                "raw_sha256": valid_sha,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+    ) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        with pytest.raises(ASFICacheError, match="query mismatch"):
+            ext.fetch_combination("2", 100, "CA")
+
+        # Also reject bool cod_entidad (True == 1 in Python)
+        (cache_dir / "paf_2_1_CA.json").write_text(
+            json.dumps(
+                {
+                    "query": {"cod_departamento": "2", "cod_entidad": True, "cgrupo": "CA"},
+                    "items": valid_item,
+                    "raw_sha256": valid_sha,
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(ASFICacheError, match="query mismatch"):
+            ext.fetch_combination("2", 1, "CA")
+
+
+def test_schema_drift_non_dict_items_and_empty_catalogs_fail_fast(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR1-I2-GAP-02: reject non-dict payload items, drifted/empty live catalogs, and empty/malformed local catalogs."""
+    # 1. Non-dict elements in payload lists
+    with pytest.raises(ASFIRequestError, match="non-object"):
+        extract_payload_items(["oops", 123])
+    with pytest.raises(ASFIRequestError, match="non-object"):
+        extract_payload_items({"content": [None]})
+    with pytest.raises(ASFIRequestError, match="non-object"):
+        extract_payload_items([{"codigoPAF": 1}, "bad"])
+
+    monkeypatch.setenv("ASFI_API_KEY", "schema-drift-key")
+    cfg = ExtractConfig(
+        api_key="schema-drift-key",
+        delay_seconds=0.0,
+        max_retries=1,
+        use_cache=False,
+    )
+
+    valid_entidades = [
+        {
+            "codEntidad": 100,
+            "codEnvio": "IBDEM",
+            "razonSocial": "Banco Demo S.A.",
+            "sigla": "BMD",
+            "estadoRegistro": "A",
+            "tipoEntidad": {
+                "codTipo": "T001",
+                "nombre": "Bancos Múltiples",
+                "estadoRegistro": "A",
+                "bvigente": True,
+            },
+        }
+    ]
+    valid_tipos = [
+        {
+            "desGrupo": "Cajero Automático",
+            "ccodigo": "S05",
+            "tdescripcion": "Cajero Automático",
+            "tnombre": "Cajero Automático",
+            "cgrupo": "CA",
+        }
+    ]
+
+    # 2. Live entidadesMercado schema drift & empty catalog abort before writing any files
+    for label, ent_payload, match_msg in [
+        ("drifted_entidades", [{"idEntidad": 19, "nombre": "Banco Drift"}], "Schema drift"),
+        ("empty_entidades", [], "empty catalog"),
+        (
+            "bad_cod_entidad",
+            [{**valid_entidades[0], "codEntidad": "not-an-int"}],
+            "Invalid codEntidad",
+        ),
+    ]:
+        out_dir = tmp_path / label
+        def _ent_handler(req: httpx.Request, payload: Any = ent_payload) -> httpx.Response:
+            if req.url.path.endswith("/entidadesMercado"):
+                return httpx.Response(200, json=payload)
+            if req.url.path.endswith("/puntosAtencion/tipos"):
+                return httpx.Response(200, json=valid_tipos)
+            return httpx.Response(200, json=[])
+
+        with httpx.Client(transport=httpx.MockTransport(_ent_handler)) as client:
+            ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+            with pytest.raises(ASFIRequestError, match=match_msg):
+                ext.extract_all(out_dir, departamentos=["2"])
+        assert not (out_dir / "entidades_mercado.csv").exists()
+        assert not (out_dir / "puntosAtencion_busqueda_completo.csv").exists()
+        assert not (out_dir / "manifest.json").exists()
+
+    # 3. Live puntosAtencion/tipos schema drift & empty catalog abort before writing any files
+    for label, tip_payload, match_msg in [
+        ("drifted_tipos", [{"codigoGrupo": "CA", "codigo": "C01"}], "Schema drift"),
+        ("empty_tipos", [], "empty catalog"),
+        ("blank_cgrupo", [{**valid_tipos[0], "cgrupo": "   "}], "Empty cgrupo"),
+        ("blank_ccodigo", [{**valid_tipos[0], "ccodigo": ""}], "Empty ccodigo"),
+    ]:
+        out_dir = tmp_path / label
+        def _tip_handler(req: httpx.Request, payload: Any = tip_payload) -> httpx.Response:
+            if req.url.path.endswith("/entidadesMercado"):
+                return httpx.Response(200, json=valid_entidades)
+            if req.url.path.endswith("/puntosAtencion/tipos"):
+                return httpx.Response(200, json=payload)
+            return httpx.Response(200, json=[])
+
+        with httpx.Client(transport=httpx.MockTransport(_tip_handler)) as client:
+            ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+            with pytest.raises(ASFIRequestError, match=match_msg):
+                ext.extract_all(out_dir, departamentos=["2"])
+        assert not (out_dir / "entidades_mercado.csv").exists()
+        assert not (out_dir / "puntosAtencion_tipos.csv").exists()
+        assert not (out_dir / "puntosAtencion_busqueda_completo.csv").exists()
+        assert not (out_dir / "manifest.json").exists()
+
+    # 4. Valid live catalogs succeed cleanly and write all 3 CSVs + manifest.json
+    live_ok_dir = tmp_path / "live_ok"
+    def _ok_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/entidadesMercado"):
+            return httpx.Response(200, json=valid_entidades)
+        if req.url.path.endswith("/puntosAtencion/tipos"):
+            return httpx.Response(200, json=valid_tipos)
+        return httpx.Response(200, json=[])
+
+    with httpx.Client(transport=httpx.MockTransport(_ok_handler)) as client:
+        ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+        summary = ext.extract_all(live_ok_dir, departamentos=["2"])
+    assert summary.total_combinations == 1
+    assert (live_ok_dir / "entidades_mercado.csv").is_file()
+    assert (live_ok_dir / "puntosAtencion_tipos.csv").is_file()
+    assert (live_ok_dir / "manifest.json").is_file()
+
+    # 5. Local empty (header-only) or missing-column catalogs raise ValueError without writing output
+    for label, ent_csv_text, tip_csv_text, match_msg in [
+        (
+            "local_empty_ent",
+            "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n",
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\nCajero,S05,Cajero,Cajero,CA\n",
+            "contains no entity records",
+        ),
+        (
+            "local_missing_col_ent",
+            "wrong_col\n1\n",
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\nCajero,S05,Cajero,Cajero,CA\n",
+            "missing required column 'codEntidad'",
+        ),
+        (
+            "local_empty_tip",
+            "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n100,E,B,B,A,\"{}\"\n",
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\n",
+            "contains no PAF type records",
+        ),
+        (
+            "local_missing_col_tip",
+            "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n100,E,B,B,A,\"{}\"\n",
+            "wrong_col\n1\n",
+            "missing required column 'cgrupo'",
+        ),
+    ]:
+        local_dir = tmp_path / label
+        local_dir.mkdir()
+        (local_dir / "entidades_mercado.csv").write_text(ent_csv_text, encoding="utf-8")
+        (local_dir / "puntosAtencion_tipos.csv").write_text(tip_csv_text, encoding="utf-8")
+        with httpx.Client(
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=[]))
+        ) as client:
+            ext = ASFIExtractor(cfg, client=client, sleep_fn=lambda _: None)
+            with pytest.raises(ValueError, match=match_msg):
+                ext.extract_all(local_dir, departamentos=["2"])
+        assert not (local_dir / "puntosAtencion_busqueda_completo.csv").exists()
+        assert not (local_dir / "manifest.json").exists()
+
+
+def test_cli_live_extract_rejects_malformed_local_catalogs_cleanly(
+    tmp_path: Path,
+) -> None:
+    """PR1-I2-GAP-03: live `asfidigital extract` exits non-zero cleanly without traceback on malformed local catalogs."""
+    runner = CliRunner()
+
+    # 1. Missing codEntidad column in local entidades_mercado.csv
+    bad_ent_dir = tmp_path / "cli_bad_ent"
+    bad_ent_dir.mkdir()
+    (bad_ent_dir / "entidades_mercado.csv").write_text("wrong_col\n1\n", encoding="utf-8")
+    (bad_ent_dir / "puntosAtencion_tipos.csv").write_text(
+        "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\nCajero,S05,Cajero,Cajero,CA\n",
+        encoding="utf-8",
+    )
+    res_ent = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--raw-dir",
+            str(bad_ent_dir),
+            "--api-key",
+            "fake-key",
+            "--delay",
+            "0",
+            "--dept",
+            "2",
+        ],
+    )
+    assert res_ent.exit_code != 0
+    assert "Error:" in res_ent.output
+    assert "Traceback" not in res_ent.output
+    assert res_ent.exception is None or isinstance(res_ent.exception, SystemExit)
+
+    # 2. Missing cgrupo column in local puntosAtencion_tipos.csv
+    bad_tip_dir = tmp_path / "cli_bad_tip"
+    bad_tip_dir.mkdir()
+    (bad_tip_dir / "entidades_mercado.csv").write_text(
+        "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n100,E,B,B,A,\"{}\"\n",
+        encoding="utf-8",
+    )
+    (bad_tip_dir / "puntosAtencion_tipos.csv").write_text("wrong_col\n1\n", encoding="utf-8")
+    res_tip = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--raw-dir",
+            str(bad_tip_dir),
+            "--api-key",
+            "fake-key",
+            "--delay",
+            "0",
+            "--dept",
+            "2",
+        ],
+    )
+    assert res_tip.exit_code != 0
+    assert "Error:" in res_tip.output
+    assert "Traceback" not in res_tip.output
+    assert res_tip.exception is None or isinstance(res_tip.exception, SystemExit)
+
