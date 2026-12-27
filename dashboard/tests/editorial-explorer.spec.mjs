@@ -1351,7 +1351,7 @@ test.describe('Tier 3 — Interactive Features', () => {
     const monitors = attachRuntimeMonitors(page);
 
     for (const vp of [
-      { width: 320, height: 568, clickHit: false },
+      { width: 320, height: 568, clickHit: true },
       { width: 667, height: 375, clickHit: true },
       { width: 1440, height: 900, clickHit: true },
     ]) {
@@ -1487,11 +1487,12 @@ test.describe('Tier 3 — Interactive Features', () => {
     expect(externalRequests).toEqual([]);
   });
 
-  test('Mobile skip-link keeps h1 visible below wrapped sticky header at 390x844 and 320x568', async ({ page }) => {
+  test('Mobile skip-link keeps h1 visible below wrapped sticky header at 390x844, 375x667, and 320x568', async ({ page }) => {
     const monitors = attachRuntimeMonitors(page);
 
     for (const vp of [
       { width: 390, height: 844 },
+      { width: 375, height: 667 },
       { width: 320, height: 568 },
     ]) {
       await page.setViewportSize(vp);
@@ -1517,27 +1518,49 @@ test.describe('Tier 3 — Interactive Features', () => {
     monitors.assertClean('Tier 3 mobile skip-link');
   });
 
-  test('Entidades syncs .is-highlighted on row click and supports sin-puntos, con-puntos, and #ent-clear', async ({ page }) => {
+  test('Entidades syncs .is-highlighted and aria-pressed on click/keyboard selection and supports coverage filters', async ({ page }) => {
     const monitors = attachRuntimeMonitors(page);
     await page.goto(`${routeUrl('/entidades/')}?entidad=16`);
     await waitForRouteReady(page, '/entidades/');
 
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(1);
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).toContainText('Banco Unión');
+    await expect(page.locator('#ent-table tbody .table-row-btn[aria-pressed="true"]')).toHaveCount(1);
+    await expect(page.locator('#ent-table tbody .table-row-btn[aria-pressed="true"]')).toContainText('Banco Unión');
 
-    // Click Banco Solidario row -> both #ent-detail and tr.is-highlighted update cleanly
-    await page.locator('#ent-table tbody tr', { hasText: 'Banco Solidario' }).first().click();
+    // Keyboard Enter on .table-row-btn for Banco Solidario updates detail, highlight, and aria-pressed
+    const solidarioBtn = page.locator('#ent-table tbody .table-row-btn', { hasText: 'Banco Solidario' }).first();
+    await solidarioBtn.focus();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#ent-detail .detail-title')).toContainText('Banco Solidario');
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(1);
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).toContainText('Banco Solidario');
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).not.toContainText('Banco Unión');
+    await expect(solidarioBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#ent-table tbody .table-row-btn[aria-pressed="true"]')).toHaveCount(1);
 
-    // Coverage filters: sin-puntos (62 rows + empty chart note) and con-puntos (282 rows)
+    // Mouse click on a non-button cell (onRowClick path) also syncs detail, highlight, and aria-pressed
+    const bnbRow = page.locator('#ent-table tbody tr', { hasText: 'Banco Nacional de Bolivia' }).first();
+    await bnbRow.locator('td').nth(1).click();
+    await expect(page.locator('#ent-detail .detail-title')).toContainText('Banco Nacional de Bolivia');
+    await expect(bnbRow).toHaveClass(/is-highlighted/);
+    await expect(bnbRow.locator('.table-row-btn')).toHaveAttribute('aria-pressed', 'true');
+    await expect(solidarioBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#ent-table tbody .table-row-btn[aria-pressed="true"]')).toHaveCount(1);
+
+    // Coverage filters: sin-puntos (62 rows + empty chart note) + keyboard selection of a zero-PAF entity
     await page.selectOption('#ent-cobertura', 'sin-puntos');
     await expect(page.locator('#ent-table tbody tr')).toHaveCount(62);
     await expect(page.locator('#ent-top-chart')).toContainText(
       'Sin entidades con puntos físicos para los filtros seleccionados.',
     );
+    const firstZeroPafBtn = page.locator('#ent-table tbody .table-row-btn').first();
+    const zeroPafName = (await firstZeroPafBtn.textContent()).trim();
+    await firstZeroPafBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#ent-detail .detail-title')).toContainText(zeroPafName);
+    await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(1);
+    await expect(firstZeroPafBtn).toHaveAttribute('aria-pressed', 'true');
 
     await page.selectOption('#ent-cobertura', 'con-puntos');
     await expect(page.locator('#ent-table tbody tr')).toHaveCount(282);
@@ -1546,12 +1569,85 @@ test.describe('Tier 3 — Interactive Features', () => {
     await page.click('#ent-clear');
     await expect(page.locator('#ent-table tbody tr')).toHaveCount(344);
     await expect(page.locator('#ent-table tbody tr.is-highlighted')).toHaveCount(0);
+    await expect(page.locator('#ent-table tbody .table-row-btn[aria-pressed="true"]')).toHaveCount(0);
     await expect(page.locator('#ent-detail')).toContainText(
       'Haga clic en cualquier entidad del listado',
     );
     expect(await page.evaluate(() => window.location.search)).toBe('');
 
     monitors.assertClean('Tier 3 entidades row highlight and filters');
+  });
+
+  test('Mapa preset switch while filtered to 0 points updates userLocation and does not resurrect prior city', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+    await page.goto(routeUrl('/mapa/'));
+    await waitForRouteReady(page, '/mapa/');
+
+    // 1. Select La Paz preset -> PAF 1518
+    await page.locator('[data-city-preset][data-city="La Paz"]').click();
+    await expect(page.locator('#geo-status')).toContainText('La Paz:');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(5);
+    expect(await page.locator('#nearest-list .nearest-item').first().getAttribute('data-paf')).toBe('1518');
+
+    // 2. Filter text to 0 visible points
+    await page.fill('#mapa-texto', 'zzzz_no_such_point_999');
+    await expect(page.locator('#mapa-stage')).toHaveAttribute('data-visible-count', '0');
+    await expect(page.locator('#geo-status')).toContainText('No hay puntos visibles');
+
+    // 3. Switch to Santa Cruz preset while 0 points are visible
+    await page.locator('[data-city-preset][data-city="Santa Cruz"]').click();
+    await expect(page.locator('#geo-status')).toContainText('No hay puntos visibles');
+    expect(await page.locator('#geo-lat').inputValue()).toContain('-17');
+    expect(await page.locator('#geo-lon').inputValue()).toContain('-63');
+
+    // 4. Clear text filter -> must calculate Santa Cruz (PAF 15428), NOT resurrect La Paz
+    await page.fill('#mapa-texto', '');
+    await expect(page.locator('#mapa-stage')).toHaveAttribute('data-visible-count', '11807');
+    await expect(page.locator('#geo-status')).toContainText('Santa Cruz:');
+    await expect(page.locator('#geo-status')).not.toContainText('La Paz:');
+    await expect(page.locator('#nearest-list .nearest-item')).toHaveCount(5);
+    expect(await page.locator('#nearest-list .nearest-item').first().getAttribute('data-paf')).toBe('15428');
+
+    monitors.assertClean('Tier 3 mapa empty-filter preset state');
+  });
+
+  test('Resumen handles summary.json failure gracefully with Spanish fallback and zero stuck aria-busy', async ({ page }) => {
+    const pageErrors = [];
+    const externalRequests = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('request', (req) => {
+      const url = req.url();
+      if (!ALLOWED_ORIGIN_RE.test(url)) externalRequests.push(url);
+    });
+
+    await page.route('**/data/summary.json', async (route) => {
+      await route.abort('failed');
+    });
+
+    await page.goto(routeUrl('/'));
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0, {
+      timeout: 15000,
+    });
+
+    for (const id of [
+      '#overview-choropleth',
+      '#overview-dept-bars',
+      '#overview-group-bars',
+      '#overview-top-entities',
+    ]) {
+      await expect(page.locator(id)).toContainText('No se pudo cargar');
+    }
+
+    const bodyText = await page.evaluate(() => document.body.innerText);
+    expect(bodyText).not.toContain('RuntimeError');
+    expect(bodyText).not.toContain('choroplethChart');
+    expect(bodyText).not.toContain('deptBarsChart');
+    expect(bodyText).toContain('No se pudo cargar');
+    expect(scanForbidden(bodyText)).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(externalRequests).toEqual([]);
+
+    await page.unroute('**/data/summary.json');
   });
 
   test('Global search / shortcut, editable target guard, backdrop light-dismiss, and close button', async ({ page }) => {
