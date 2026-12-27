@@ -1711,7 +1711,9 @@ dialog.search-dialog::backdrop {
 
   .editorial-input,
   .editorial-select,
-  .search-input {
+  .search-input,
+  main input,
+  main select {
     font-size: max(1rem, 1em);
   }
 

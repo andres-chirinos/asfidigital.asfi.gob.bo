@@ -368,6 +368,30 @@ test.describe('Tier 2 — Guardrails, Zero Jargon, Responsive Overflow & Accessi
           dims.scrollWidth,
           `horizontal overflow on ${route} (${vp.name})`,
         ).toBeLessThanOrEqual(dims.clientWidth);
+
+        if (vp.name === 'mobile' && (route === '/mapa/' || route === '/directorio/')) {
+          const expectedCheckboxId = route === '/mapa/' ? 'mapa-activos' : 'dir-activos';
+          const mobileControls = await page.evaluate(() =>
+            [...document.querySelectorAll('main input, main select')]
+              .filter((el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              })
+              .map((el) => ({
+                tag: el.tagName,
+                id: el.id || el.name || '',
+                fontSize: parseFloat(getComputedStyle(el).fontSize),
+              })),
+          );
+          expect(
+            mobileControls.some((item) => item.id === expectedCheckboxId),
+            `expected #${expectedCheckboxId} in mobile controls on ${route}`,
+          ).toBe(true);
+          expect(
+            mobileControls.filter((item) => item.fontSize < 15.5),
+            `mobile controls < 15.5px on ${route}`,
+          ).toEqual([]);
+        }
       }
     }
 
@@ -684,6 +708,18 @@ test.describe('Tier 3 — Interactive Features', () => {
     await page.locator('#dir-table thead th button', { hasText: 'Dirección' }).click();
     expect(await page.locator('#dir-table thead th[aria-sort="ascending"]').count()).toBe(1);
 
+    await page.fill('#dir-texto', 'zzzz_no_hay_resultados_999');
+    await expect(page.locator('#dir-table tbody tr')).toHaveCount(1);
+    await expect(page.locator('#dir-table tbody tr').first()).toContainText(
+      'Sin resultados para los filtros seleccionados.',
+    );
+
+    await page.fill('#dir-texto', 'Banco Unión');
+    await page.waitForFunction(() => {
+      const rows = document.querySelectorAll('#dir-table tbody tr');
+      return rows.length > 0 && rows[0].textContent.includes('Banco Unión');
+    });
+
     await Promise.all([
       page.waitForURL(/\/mapa\/\?paf=/),
       page.locator('#dir-table tbody a', { hasText: 'Ubicar →' }).first().click(),
@@ -731,6 +767,37 @@ test.describe('Tier 3 — Interactive Features', () => {
     await page.keyboard.press('Control+k');
     const dialog = page.locator('#editorial-search-dialog');
     await expect(dialog).toBeVisible();
+
+    // Empty-query Enter keeps dialog open without navigating; ArrowDown selects first default suggestion
+    const urlBeforeEmptyEnter = page.url();
+    await page.fill('#editorial-search-input', '');
+    await expect(page.locator('#editorial-search-results .search-result-link[aria-selected="true"]')).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+    expect(page.url()).toBe(urlBeforeEmptyEnter);
+
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator('#editorial-search-results .search-result-link').first()).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('#editorial-search-results .search-result-link').first()).toHaveClass(/is-active/);
+
+    // Clearing a query resets active selection; ArrowUp wraps cleanly to the last default suggestion
+    await page.fill('#editorial-search-input', 'La Paz');
+    await page.fill('#editorial-search-input', '');
+    await expect(page.locator('#editorial-search-results .search-result-link[aria-selected="true"]')).toHaveCount(0);
+    await page.keyboard.press('ArrowUp');
+    await expect(page.locator('#editorial-search-results .search-result-link').last()).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // Impossible query renders 0 links and Spanish empty-state copy
+    await page.fill('#editorial-search-input', 'zzzzz_inexistente_99999');
+    await expect(page.locator('#editorial-search-results a[href]')).toHaveCount(0);
+    await expect(page.locator('#editorial-search-results')).toContainText('Sin resultados');
+    await expect(page.locator('#editorial-search-status')).toContainText('0 resultados');
 
     await page.fill('#editorial-search-input', 'Potosí');
     await expect(page.locator('#editorial-search-results .search-result-link').first()).toContainText('Potosí');

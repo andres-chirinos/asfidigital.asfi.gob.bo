@@ -123,6 +123,7 @@ export function initSearchDialog() {
   }
 
   function renderResults(rawQuery) {
+    const queryClean = String(rawQuery || '').trim();
     visibleItems = searchItems(rawQuery);
     resultsEl.innerHTML = '';
 
@@ -130,14 +131,14 @@ export function initSearchDialog() {
       activeIndex = -1;
       const li = document.createElement('li');
       li.className = 'search-empty';
-      li.textContent = 'Sin coincidencias para la búsqueda.';
+      li.textContent = 'Sin resultados para la búsqueda.';
       resultsEl.appendChild(li);
       statusEl.textContent = '0 resultados';
       return;
     }
 
     const fragment = document.createDocumentFragment();
-    visibleItems.forEach((item, idx) => {
+    visibleItems.forEach((item) => {
       const li = document.createElement('li');
       li.className = 'search-result-item';
       li.setAttribute('role', 'presentation');
@@ -145,7 +146,7 @@ export function initSearchDialog() {
       const a = document.createElement('a');
       a.className = 'search-result-link';
       a.setAttribute('role', 'option');
-      a.setAttribute('aria-selected', idx === 0 ? 'true' : 'false');
+      a.setAttribute('aria-selected', 'false');
       a.href = resolveRouteHref(item.href);
 
       const copy = document.createElement('span');
@@ -175,9 +176,12 @@ export function initSearchDialog() {
     });
 
     resultsEl.appendChild(fragment);
-    setActiveIndex(0);
+    if (queryClean) {
+      setActiveIndex(0);
+    } else {
+      activeIndex = -1;
+    }
 
-    const queryClean = String(rawQuery || '').trim();
     statusEl.textContent = queryClean
       ? `${visibleItems.length} ${visibleItems.length === 1 ? 'resultado' : 'resultados'}`
       : `${entries.length.toLocaleString('es-BO')} elementos disponibles sin conexión`;
@@ -220,11 +224,11 @@ export function initSearchDialog() {
       setActiveIndex(activeIndex + 1);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setActiveIndex(activeIndex - 1);
+      setActiveIndex(activeIndex < 0 ? visibleItems.length - 1 : activeIndex - 1);
     } else if (event.key === 'Enter') {
       if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
       if (activeIndex >= 0 && visibleItems[activeIndex]) {
-        event.preventDefault();
         const targetHref = resolveRouteHref(visibleItems[activeIndex].href);
         closeDialog();
         window.location.assign(targetHref);
