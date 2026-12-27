@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from odkn import BundleFS, generate_manifest, profile_bundle_dir, sync_schema_indexes
 
 from asfidigital.extract import sha256_file
 
@@ -3445,6 +3444,23 @@ def _safe_clean_output_dir(output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
 
+def _import_odkn_tools() -> tuple[Any, Any, Any, Any]:
+    """Lazy-import optional `odkn` build dependencies with an actionable error."""
+    try:
+        from odkn import (
+            BundleFS,
+            generate_manifest,
+            profile_bundle_dir,
+            sync_schema_indexes,
+        )
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "The 'odkn' package is required to build the ODKN bundle; "
+            "install with 'uv sync --frozen'."
+        ) from exc
+    return BundleFS, generate_manifest, profile_bundle_dir, sync_schema_indexes
+
+
 def build_odkn_bundle(
     processed_dir: Path = Path("data/processed"),
     raw_manifest: Path = Path("data/raw/manifest.json"),
@@ -3460,6 +3476,9 @@ def build_odkn_bundle(
     parsed_dt = _parse_rfc3339_utc(generated_at)
     canonical_ts = _format_utc_z(parsed_dt)
     _validate_output_dir(output_dir, clean_output=clean_output)
+    BundleFS, generate_manifest, profile_bundle_dir, sync_schema_indexes = (
+        _import_odkn_tools()
+    )
 
     report_path = processed_dir / "reconciliation_report.json"
     report = _load_json_file(report_path)

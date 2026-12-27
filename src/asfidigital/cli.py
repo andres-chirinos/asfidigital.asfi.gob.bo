@@ -20,6 +20,8 @@ from asfidigital.extract import (
     DEFAULT_TIMEOUT_SECONDS,
     DEPARTAMENTOS,
     ExtractConfig,
+    _load_local_entidades_ids,
+    _load_local_grupo_codes,
     verify_raw_manifest,
     write_raw_manifest,
 )
@@ -196,11 +198,8 @@ def extract_cmd(
             entidades_csv = raw_dir / "entidades_mercado.csv"
             if entidades_csv.is_file():
                 try:
-                    with entidades_csv.open("r", encoding="utf-8", newline="") as fh:
-                        entidad_ids = sorted(
-                            {int(row["codEntidad"]) for row in csv.DictReader(fh)}
-                        )
-                except (OSError, UnicodeDecodeError, csv.Error, KeyError, ValueError) as exc:
+                    entidad_ids = _load_local_entidades_ids(entidades_csv)
+                except (OSError, UnicodeDecodeError, csv.Error, ValueError) as exc:
                     raise click.ClickException(
                         f"Failed to read {entidades_csv}: {exc}"
                     ) from exc
@@ -209,11 +208,8 @@ def extract_cmd(
             tipos_csv = raw_dir / "puntosAtencion_tipos.csv"
             if tipos_csv.is_file():
                 try:
-                    with tipos_csv.open("r", encoding="utf-8", newline="") as fh:
-                        grupo_codes = sorted(
-                            {row["cgrupo"].strip() for row in csv.DictReader(fh)}
-                        )
-                except (OSError, UnicodeDecodeError, csv.Error, KeyError) as exc:
+                    grupo_codes = _load_local_grupo_codes(tipos_csv)
+                except (OSError, UnicodeDecodeError, csv.Error, ValueError) as exc:
                     raise click.ClickException(
                         f"Failed to read {tipos_csv}: {exc}"
                     ) from exc
