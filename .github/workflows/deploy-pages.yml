@@ -1,0 +1,93 @@
+name: Deploy ASFI Digital Editorial Explorer to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'dashboard/**'
+      - 'data/processed/**'
+      - 'knowledge/**'
+      - 'logo.png'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Sync Python environment
+        run: uv sync --frozen --no-dev
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci --no-audit --no-fund
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build Astro + Observable JS editorial explorer
+        working-directory: dashboard
+        env:
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+          BASE_PATH: /${{ github.event.repository.name }}/
+        run: npm run build
+
+      - name: Stage ODKN knowledge package and verify Pages artifact
+        run: |
+          rm -rf dashboard/dist/knowledge
+          cp -R knowledge dashboard/dist/knowledge
+          touch dashboard/dist/.nojekyll
+          test -f dashboard/dist/index.html
+          test -f dashboard/dist/mapa/index.html
+          test -f dashboard/dist/entidades/index.html
+          test -f dashboard/dist/directorio/index.html
+          test -f dashboard/dist/datos/index.html
+          test -f dashboard/dist/data/manifest.json
+          test -f dashboard/dist/data/search-index.json
+          test -f dashboard/dist/knowledge/index.md
+          test -f dashboard/dist/knowledge/.odkn/manifest.json
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
