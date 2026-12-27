@@ -193,7 +193,7 @@ La capa vectorial `dashboard/src/data/bolivia-departamentos.json` (`9` departame
 
 ### Despliegue en GitHub Pages (Migración de `legacy gh-pages` a GitHub Actions)
 
-El flujo `.github/workflows/deploy-pages.yml` compila `dashboard/` (con `SITE_URL` y `BASE_PATH` dinámicos desde `actions/configure-pages@v5`), copia `knowledge/` en `dashboard/dist/knowledge/` junto con `.nojekyll` y publica ambos artefactos en GitHub Pages:
+El flujo `.github/workflows/deploy-pages.yml` compila `dashboard/` (con `SITE_URL` dinámico desde `actions/configure-pages@v5` y `BASE_PATH` derivado de `github.event.repository.name`), copia `knowledge/` en `dashboard/dist/knowledge/` junto con `.nojekyll` y publica ambos artefactos en GitHub Pages:
 
 - **Explorador web público:** `https://www.andreschirinos.com/asfidigital.asfi.gob.bo/`
 - **Paquete ODKN canónico:** `https://www.andreschirinos.com/asfidigital.asfi.gob.bo/knowledge/`
