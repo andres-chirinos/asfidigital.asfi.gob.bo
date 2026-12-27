@@ -1,0 +1,1849 @@
+"""Offline unit, reconciliation, parity, and determinism tests for the ASFI pipeline."""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from click.testing import CliRunner
+
+from asfidigital.cli import main as cli_main
+from asfidigital.extract import (
+    ASFIAuthError,
+    ASFIExtractor,
+    ASFIRequestError,
+    DEFAULT_DELAY_SECONDS,
+    ExtractConfig,
+    _parse_retry_after,
+    _safe_int,
+    build_raw_manifest,
+    build_slug_paf,
+    count_csv_rows,
+    extract_payload_items,
+    parse_strong_html_sections,
+    sha256_file,
+    verify_raw_manifest,
+    write_raw_manifest,
+)
+from asfidigital.transform import (
+    BOLIVIA_LAT_MAX,
+    BOLIVIA_LAT_MIN,
+    BOLIVIA_LON_MAX,
+    BOLIVIA_LON_MIN,
+    deduplicate_paf_rows,
+    parse_tipo_entidad,
+    reconcile_coordinates,
+    run_transform,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RAW_DIR = REPO_ROOT / "data" / "raw"
+PROCESSED_DIR = REPO_ROOT / "data" / "processed"
+SRC_DIR = REPO_ROOT / "src" / "asfidigital"
+
+EXPECTED_RAW_SNAPSHOTS: dict[str, tuple[str, int, int]] = {
+    "entidades_mercado.csv": (
+        "a63dd6df1e8a783e25dfa1dbdf7a8f491dbe877fdd11806cc8d4a2396d737334",
+        51619,
+        344,
+    ),
+    "puntosAtencion_tipos.csv": (
+        "e96e83ca3fa19ce3d4a933c3329d314b9db6d115954727f7bc1f9f4bcd53914c",
+        2961,
+        31,
+    ),
+    "puntosAtencion_busqueda_completo.csv": (
+        "e468941916847b73ba7f31da8c452bc61864fc673dfe98838fa27aedbb366bf1",
+        11988359,
+        11828,
+    ),
+}
+
+EXPECTED_DUPLICATE_PAF_IDS = {
+    1634,
+    18246,
+    19515,
+    20780,
+    20782,
+    21008,
+    21091,
+    21154,
+    23351,
+    23352,
+    23745,
+    29616,
+    36990,
+    36991,
+}
+
+EXPECTED_QUARANTINE_PAF_IDS = {
+    17885,
+    19355,
+    21218,
+    21646,
+    34102,
+    37085,
+    37089,
+}
+
+EXPECTED_REPAIRED_COUNT = 33
+
+
+def _load_csv_dicts(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+# =============================================================================
+# Group A — Raw Snapshot Preservation, Manifest & Legacy Cleanup
+# =============================================================================
+
+
+def test_raw_manifest_exists_and_valid_schema() -> None:
+    manifest_path = RAW_DIR / "manifest.json"
+    assert manifest_path.is_file()
+
+    raw_bytes = manifest_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_bytes
+
+    manifest = json.loads(raw_bytes.decode("utf-8"))
+    assert manifest["schema_version"] == "1.0"
+    assert manifest["source_portal"] == "https://asfidigital.asfi.gob.bo/"
+    assert "temporal_coverage" in manifest
+
+    files = manifest["files"]
+    assert isinstance(files, list)
+    assert [f["filename"] for f in files] == sorted(EXPECTED_RAW_SNAPSHOTS.keys())
+    for entry in files:
+        for key in (
+            "filename",
+            "path",
+            "rows",
+            "columns",
+            "column_names",
+            "byte_size",
+            "sha256",
+            "encoding",
+            "has_bom",
+            "embedded_crlf_count",
+        ):
+            assert key in entry
+
+    assert build_raw_manifest(RAW_DIR) == manifest
+    assert verify_raw_manifest(RAW_DIR) == []
+
+
+def test_raw_csv_exact_sha256_bytes_and_rows(tmp_path: Path) -> None:
+    manifest = json.loads((RAW_DIR / "manifest.json").read_text(encoding="utf-8"))
+    by_name = {entry["filename"]: entry for entry in manifest["files"]}
+
+    for filename, (exp_sha, exp_bytes, exp_rows) in EXPECTED_RAW_SNAPSHOTS.items():
+        path = RAW_DIR / filename
+        assert path.is_file()
+        raw_bytes = path.read_bytes()
+        assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+        assert len(raw_bytes) == exp_bytes
+        assert sha256_file(path) == exp_sha
+        assert count_csv_rows(path) == exp_rows
+
+        entry = by_name[filename]
+        assert entry["sha256"] == exp_sha
+        assert entry["byte_size"] == exp_bytes
+        assert entry["rows"] == exp_rows
+
+    # CLI verify-raw exits 0 on intact data and 1 on tampered data
+    runner = CliRunner()
+    ok_res = runner.invoke(cli_main, ["verify-raw", "--raw-dir", str(RAW_DIR)])
+    assert ok_res.exit_code == 0
+
+    tampered_dir = tmp_path / "tampered_raw"
+    shutil.copytree(RAW_DIR, tampered_dir)
+    tipos_copy = tampered_dir / "puntosAtencion_tipos.csv"
+    tipos_copy.write_bytes(tipos_copy.read_bytes() + b"\n")
+    bad_res = runner.invoke(cli_main, ["verify-raw", "--raw-dir", str(tampered_dir)])
+    assert bad_res.exit_code == 1
+
+
+def test_legacy_artifacts_removed_and_brand_assets_preserved() -> None:
+    removed_paths = [
+        REPO_ROOT / "mesh.yml",
+        REPO_ROOT / "notebooks",
+        REPO_ROOT / "scripts" / "extract.ipynb",
+        REPO_ROOT / "data" / "puntosAtencion_busqueda_checkpoint.jsonl",
+        REPO_ROOT / "data" / "puntosAtencion_busqueda_progress.txt",
+        REPO_ROOT / "data" / "puntosAtencion_busqueda_completo.geojson",
+    ]
+    for path in removed_paths:
+        assert not path.exists(), f"Legacy artifact still exists: {path}"
+
+    assert (REPO_ROOT / "logo.png").is_file()
+    assert (REPO_ROOT / "logo_1024.png").is_file()
+
+
+# =============================================================================
+# Group B — Polite Extractor CLI, Auth, Rate Limiting, Retries & No-Stamping
+# =============================================================================
+
+
+def test_no_hardcoded_api_key_or_local_paths_in_src() -> None:
+    legacy_secret = "h6zjAJUxQz9QzcylhUmjuyLoHktHulpr"
+    legacy_home = "/home/andreschirinos"
+    py_files = list(SRC_DIR.rglob("*.py"))
+    assert py_files
+    for py_file in py_files:
+        text = py_file.read_text(encoding="utf-8")
+        assert legacy_secret not in text, f"Hardcoded legacy key in {py_file}"
+        assert legacy_home not in text, f"Hardcoded local path in {py_file}"
+
+
+def test_extractor_requires_asfi_api_key_env_var(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ASFI_API_KEY", raising=False)
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json=[])
+
+    with ASFIExtractor(
+        ExtractConfig(api_key=None, delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        with pytest.raises(ASFIAuthError, match="ASFI_API_KEY"):
+            extractor.fetch_combination("1", 3, "CA")
+
+    assert called is False
+
+    runner = CliRunner()
+    res = runner.invoke(cli_main, ["extract", "--raw-dir", str(RAW_DIR)])
+    assert res.exit_code != 0
+    assert "ASFI_API_KEY" in res.output
+
+
+def test_extractor_injects_api_key_header_and_parses_payload_shapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "unit-test-token")
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(dict(request.headers))
+        path = request.url.path
+        if path.endswith("/1/3/CA"):
+            return httpx.Response(
+                200,
+                json=[{"codigoPAF": 101, "codigoEntidad": 3, "cgrupo": "CA"}],
+            )
+        if path.endswith("/2/3/SU"):
+            return httpx.Response(
+                200,
+                json={
+                    "content": [
+                        {"codigoPAF": 102, "codigoEntidad": 3, "cgrupo": "SU"}
+                    ]
+                },
+            )
+        return httpx.Response(200, json=[])
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        items_list, _ = extractor.fetch_combination("1", 3, "CA")
+        items_wrapped, _ = extractor.fetch_combination("2", 3, "SU")
+        items_empty, _ = extractor.fetch_combination("3", 3, "OE")
+
+    assert len(items_list) == 1 and items_list[0]["codigoPAF"] == 101
+    assert len(items_wrapped) == 1 and items_wrapped[0]["codigoPAF"] == 102
+    assert items_empty == []
+
+    assert len(seen_headers) == 3
+    for hdrs in seen_headers:
+        assert hdrs["apikey"] == "unit-test-token"
+        assert hdrs["origin"] == "https://asfidigital.asfi.gob.bo"
+        assert "application/json" in hdrs["accept"]
+
+
+def test_extractor_enforces_sequential_concurrency_and_polite_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "unit-test-token")
+    assert 0.3 <= DEFAULT_DELAY_SECONDS <= 0.5
+
+    with pytest.raises(ValueError, match="concurrency=1"):
+        ExtractConfig(concurrency=2)
+    with pytest.raises(ValueError, match="concurrency=1"):
+        ExtractConfig(concurrency=0)
+
+    in_flight = 0
+    max_in_flight = 0
+    recorded_delays: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            return httpx.Response(200, json=[])
+        finally:
+            in_flight -= 1
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=DEFAULT_DELAY_SECONDS, concurrency=1),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=recorded_delays.append,
+    ) as extractor:
+        for dept in ("1", "2", "3", "4"):
+            extractor.fetch_combination(dept, 3, "CA")
+
+    assert max_in_flight == 1
+    assert len(recorded_delays) == 3
+    assert all(0.3 <= d <= 0.5 for d in recorded_delays)
+
+
+def test_extractor_retries_with_exponential_backoff_on_5xx_429_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "unit-test-token")
+
+    # 1. 503 -> 503 -> 200 with exponential backoff
+    calls_503 = 0
+    delays_503: list[float] = []
+
+    def h_503(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_503
+        calls_503 += 1
+        if calls_503 < 3:
+            return httpx.Response(503)
+        return httpx.Response(200, json=[{"codigoPAF": 1}])
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0, max_retries=3, backoff_base_seconds=0.5),
+        transport=httpx.MockTransport(h_503),
+        sleep_fn=delays_503.append,
+    ) as extractor:
+        items, _ = extractor.fetch_combination("1", 3, "CA")
+    assert len(items) == 1
+    assert calls_503 == 3
+    assert len(delays_503) == 2
+    assert delays_503[1] > delays_503[0] > 0
+
+    # 2. 429 with Retry-After -> 200
+    calls_429 = 0
+    delays_429: list[float] = []
+
+    def h_429(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_429
+        calls_429 += 1
+        if calls_429 == 1:
+            return httpx.Response(429, headers={"Retry-After": "2"})
+        return httpx.Response(200, json=[{"codigoPAF": 2}])
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.35, max_retries=2),
+        transport=httpx.MockTransport(h_429),
+        sleep_fn=delays_429.append,
+    ) as extractor:
+        items, _ = extractor.fetch_combination("1", 3, "CA")
+    assert len(items) == 1
+    assert calls_429 == 2
+    assert delays_429 == [2.0]
+
+    # 3. httpx.ReadTimeout -> 200
+    calls_to = 0
+    delays_to: list[float] = []
+
+    def h_timeout(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_to
+        calls_to += 1
+        if calls_to == 1:
+            raise httpx.ReadTimeout("simulated timeout", request=request)
+        return httpx.Response(200, json=[{"codigoPAF": 3}])
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0, max_retries=2, backoff_base_seconds=0.25),
+        transport=httpx.MockTransport(h_timeout),
+        sleep_fn=delays_to.append,
+    ) as extractor:
+        items, _ = extractor.fetch_combination("1", 3, "CA")
+    assert len(items) == 1
+    assert calls_to == 2
+    assert delays_to == [0.25]
+
+    # 4. Persistent 500 terminates after max_retries + 1 attempts
+    calls_500 = 0
+
+    def h_500(request: httpx.Request) -> httpx.Response:
+        nonlocal calls_500
+        calls_500 += 1
+        return httpx.Response(500)
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0, max_retries=2, backoff_base_seconds=0.1),
+        transport=httpx.MockTransport(h_500),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        with pytest.raises(ASFIRequestError):
+            extractor.fetch_combination("1", 3, "CA")
+    assert calls_500 == 3  # max_retries + 1
+
+    # 5. 404 returns empty in 1 attempt, 400 raises ASFIRequestError in 1 attempt, 401 raises ASFIAuthError in 1 attempt
+    for code, expected_exc in [(404, None), (400, ASFIRequestError), (401, ASFIAuthError)]:
+        calls = 0
+
+        def h_code(request: httpx.Request, status: int = code) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(status)
+
+        with ASFIExtractor(
+            ExtractConfig(delay_seconds=0.0, max_retries=3),
+            transport=httpx.MockTransport(h_code),
+            sleep_fn=lambda _: None,
+        ) as extractor:
+            if expected_exc is None:
+                res, _ = extractor.fetch_combination("1", 3, "CA")
+                assert res == []
+            else:
+                with pytest.raises(expected_exc):
+                    extractor.fetch_combination("1", 3, "CA")
+        assert calls == 1
+
+
+def test_extractor_no_query_param_stamping_and_raw_cache_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "super-secret-do-not-cache"
+    monkeypatch.setenv("ASFI_API_KEY", secret)
+    cache_dir = tmp_path / "cache"
+    http_calls = 0
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal http_calls
+        http_calls += 1
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "codigoPAF": 19515,
+                    "codigoEntidad": 19,
+                    "cgrupo": "VC",
+                    "ctipoSucursal": "S04 ",
+                    "desGrupo": "Ventanilla de Cobranza",
+                    "entidad": "BANCO FIE S.A.",
+                    "departamento": "La Paz",
+                    "contenidoHTML": "<div><strong>Direccion:</strong> Av. Arce 123</div>",
+                }
+            ],
+        )
+
+    config = ExtractConfig(delay_seconds=0.35, cache_dir=cache_dir, use_cache=True)
+    with ASFIExtractor(
+        config,
+        transport=httpx.MockTransport(handler),
+        sleep_fn=sleeps.append,
+    ) as extractor:
+        rows_1, hit_1 = extractor.fetch_combination("2", 20, "SU")
+        cache_manifest_path = extractor.write_cache_manifest()
+        rows_2, hit_2 = extractor.fetch_combination("2", 20, "SU")
+
+    assert hit_1 is False
+    assert hit_2 is True
+    assert http_calls == 1
+    assert sleeps == []
+
+    # Authoritative API keys MUST NOT be overwritten by query parameters
+    assert rows_1[0]["codigoEntidad"] == 19
+    assert rows_1[0]["cgrupo"] == "VC"
+    assert rows_1[0]["ctipoSucursal"] == "S04 "
+    assert rows_1[0]["desGrupo"] == "Ventanilla de Cobranza"
+    # Query provenance stored separately
+    assert rows_1[0]["query_cod_departamento"] == "2"
+    assert rows_1[0]["query_cod_entidad"] == 20
+    assert rows_1[0]["query_cgrupo"] == "SU"
+    assert rows_2 == rows_1
+
+    # Cache manifest integrity & zero secret leakage
+    assert cache_manifest_path is not None and cache_manifest_path.is_file()
+    cache_manifest = json.loads(cache_manifest_path.read_text(encoding="utf-8"))
+    assert cache_manifest["cache_files_count"] == 1
+    cached_entry = cache_manifest["files"][0]
+    cached_file = cache_dir / cached_entry["filename"]
+    assert sha256_file(cached_file) == cached_entry["sha256"]
+    assert secret not in cached_file.read_text(encoding="utf-8")
+    assert secret not in cache_manifest_path.read_text(encoding="utf-8")
+
+
+# =============================================================================
+# Group C — HTML Parsing & Slug Generation Unit Tests + Full Raw Parity
+# =============================================================================
+
+
+def test_parse_strong_html_sections_primary_strong_tags() -> None:
+    sample_html = (
+        '<body><div id="content">'
+        "<strong>Entidad:</strong> Banco Demo<br/>"
+        "<strong>Direccion:</strong> Av. 16 de Julio N&deg; 1490<br/>Zona Central\r\n"
+        "<strong>Tel&eacute;fono:</strong> 2-2312345<br/>"
+        "<strong>Horarios de Atenci&oacute;n:</strong><br/>"
+        "LU-08:30-16:30<br/>MA-08:30-16:30<br/>"
+        "</div></body>"
+    )
+    parsed = parse_strong_html_sections(sample_html)
+    assert parsed["direccion"] == "Av. 16 de Julio N° 1490 | Zona Central"
+    assert parsed["telefono"] == "2-2312345"
+    assert parsed["horarios"] == ["LU-08:30-16:30", "MA-08:30-16:30"]
+
+
+def test_parse_strong_html_sections_edge_cases_and_fallback() -> None:
+    for non_digit in ("-", "S/N", "   ", "No disponible"):
+        html = f"<strong>Direccion:</strong> Calle A<strong>Teléfono:</strong> {non_digit}"
+        assert parse_strong_html_sections(html)["telefono"] is None
+
+    # Accented fallback without <strong> tags
+    plain = (
+        "Dirección: Plaza 25 de Mayo 10\n"
+        "Teléfono: 4-6451234\n"
+        "Horarios de Atención:\n"
+        "LU-09:00-15:00\n"
+        "VI-09:00-15:00"
+    )
+    parsed = parse_strong_html_sections(plain)
+    assert parsed["direccion"] == "Plaza 25 de Mayo 10"
+    assert parsed["telefono"] == "4-6451234"
+    assert parsed["horarios"] == ["LU-09:00-15:00", "VI-09:00-15:00"]
+
+    assert parse_strong_html_sections("") == {
+        "direccion": None,
+        "telefono": None,
+        "horarios": [],
+    }
+    assert parse_strong_html_sections(None) == {
+        "direccion": None,
+        "telefono": None,
+        "horarios": [],
+    }
+
+
+def test_build_slug_paf_deterministic_and_accent_folding() -> None:
+    row = {
+        "codigoPAF": "19705.0",
+        "entidad": "Banco Múltiple Ñandú S.A.",
+        "html_direccion": "Av. Arce #123 / Esq. Colón",
+        "departamento": "Potosí",
+    }
+    slug_1 = build_slug_paf(row)
+    slug_2 = build_slug_paf(row)
+    assert slug_1 == slug_2
+    assert slug_1 == "19705-banco-multiple-nandu-s-a-av-arce-123-esq-colon-potosi"
+    assert re.fullmatch(r"[a-z0-9-]+", slug_1) is not None
+
+    # Accent folding invariance: "Potosi" vs "Potosí"
+    row_unaccented = dict(row, departamento="Potosi")
+    assert build_slug_paf(row_unaccented) == slug_1
+
+
+def test_html_parser_and_slug_100pct_parity_across_all_raw_rows() -> None:
+    raw_rows = _load_csv_dicts(RAW_DIR / "puntosAtencion_busqueda_completo.csv")
+    assert len(raw_rows) == 11828
+
+    for row in raw_rows:
+        parsed = parse_strong_html_sections(row["contenidoHTML"])
+        assert (parsed["direccion"] or "") == row["html_direccion"]
+        assert (parsed["telefono"] or "") == row["html_telefono"]
+        assert json.dumps(parsed["horarios"], ensure_ascii=False) == row["html_horarios_json"]
+        assert (build_slug_paf(row) or "") == row["slug_paf"]
+
+
+# =============================================================================
+# Group D — Composite Deduplication Tests
+# =============================================================================
+
+
+def test_composite_deduplication_real_snapshot() -> None:
+    puntos = _load_csv_dicts(PROCESSED_DIR / "puntos_atencion.csv")
+    tipos = _load_csv_dicts(PROCESSED_DIR / "tipos_punto_atencion.csv")
+    tipo_to_cgrupo = {r["ccodigo"]: r["cgrupo"] for r in tipos}
+
+    assert len(puntos) == 11814
+    by_paf = {int(r["codigoPAF"]): r for r in puntos}
+    assert len(by_paf) == 11814
+    assert len({r["slug_paf"] for r in puntos}) == 11814
+
+    # Pattern A: entity + group mismatch
+    assert int(by_paf[19515]["codigoEntidad"]) == 19
+    assert by_paf[19515]["cgrupo"] == "VC"
+
+    # Pattern B: entity-only mismatch
+    assert int(by_paf[18246]["codigoEntidad"]) == 181
+    assert by_paf[18246]["cgrupo"] == "AF"
+
+    # Pattern C: group-only mismatch (same cod_entidad == codigoEntidad == 50)
+    assert int(by_paf[1634]["codigoEntidad"]) == 50
+    assert by_paf[1634]["cgrupo"] == "SU"
+    assert int(by_paf[21008]["codigoEntidad"]) == 50
+    assert by_paf[21008]["cgrupo"] == "SU"
+
+    # Global invariant: 0 mismatches between cgrupo and tipos[ctipoSucursal]
+    for r in puntos:
+        assert r["cgrupo"] == tipo_to_cgrupo[r["ctipoSucursal"]]
+
+
+def test_composite_deduplication_synthetic_patterns_and_order_invariance() -> None:
+    tipo_map = {"S04": "VC", "S03": "AF", "S02": "SU"}
+    synthetic = [
+        # Pattern A (entity + group mismatch)
+        {"codigoPAF": "1", "codigoEntidad": "19", "cod_entidad": "20", "ctipoSucursal": "S04 ", "cgrupo": "SU", "slug_paf": "s1"},
+        {"codigoPAF": "1", "codigoEntidad": "19", "cod_entidad": "19", "ctipoSucursal": "S04 ", "cgrupo": "VC", "slug_paf": "s1"},
+        # Pattern B (entity-only mismatch)
+        {"codigoPAF": "2", "codigoEntidad": "181", "cod_entidad": "182", "ctipoSucursal": "S03 ", "cgrupo": "AF", "slug_paf": "s2"},
+        {"codigoPAF": "2", "codigoEntidad": "181", "cod_entidad": "181", "ctipoSucursal": "S03 ", "cgrupo": "AF", "slug_paf": "s2"},
+        # Pattern C (group-only mismatch)
+        {"codigoPAF": "3", "codigoEntidad": "50", "cod_entidad": "50", "ctipoSucursal": "S02 ", "cgrupo": "OE", "slug_paf": "s3"},
+        {"codigoPAF": "3", "codigoEntidad": "50", "cod_entidad": "50", "ctipoSucursal": "S02 ", "cgrupo": "SU", "slug_paf": "s3"},
+        # Synthetic exact tie
+        {"codigoPAF": "4", "codigoEntidad": "50", "cod_entidad": "50", "ctipoSucursal": "S02 ", "cgrupo": "SU", "slug_paf": "s4-b"},
+        {"codigoPAF": "4", "codigoEntidad": "50", "cod_entidad": "50", "ctipoSucursal": "S02 ", "cgrupo": "SU", "slug_paf": "s4-a"},
+    ]
+
+    kept_fwd, audit_fwd = deduplicate_paf_rows(synthetic, tipo_map)
+    kept_rev, audit_rev = deduplicate_paf_rows(list(reversed(synthetic)), tipo_map)
+
+    assert kept_fwd == kept_rev
+    assert len(kept_fwd) == 4
+    by_id = {int(r["codigoPAF"]): r for r in kept_fwd}
+    assert by_id[1]["cod_entidad"] == "19" and by_id[1]["cgrupo"] == "VC"
+    assert by_id[2]["cod_entidad"] == "181" and by_id[2]["cgrupo"] == "AF"
+    assert by_id[3]["cod_entidad"] == "50" and by_id[3]["cgrupo"] == "SU"
+    assert by_id[4]["slug_paf"] == "s4-a"
+
+    assert audit_fwd["dropped_rows"] == 4
+    assert audit_rev["dropped_rows"] == 4
+    assert audit_fwd["ties"] == 1
+    assert audit_rev["ties"] == 1
+    assert audit_fwd["remaining_mismatches"] == 0
+    for detail in audit_fwd["dropped_details"]:
+        assert "codigoPAF" in detail
+        assert detail["reason"]
+
+
+# =============================================================================
+# Group E — Coordinate Sign-Repair & Quarantine Tests
+# =============================================================================
+
+
+def test_coordinate_reconciliation_real_snapshot() -> None:
+    puntos = _load_csv_dicts(PROCESSED_DIR / "puntos_atencion.csv")
+
+    repaired_rows = [r for r in puntos if r["coordenada_reparada"] == "true"]
+    quarantined_rows = [r for r in puntos if r["coordenada_fuera_bolivia"] == "true"]
+    native_valid_rows = [
+        r
+        for r in puntos
+        if r["coordenada_reparada"] == "false" and r["coordenada_fuera_bolivia"] == "false"
+    ]
+
+    assert len(repaired_rows) == EXPECTED_REPAIRED_COUNT
+    assert len(quarantined_rows) == len(EXPECTED_QUARANTINE_PAF_IDS)
+    assert len(native_valid_rows) == 11774
+    assert len(repaired_rows) + len(native_valid_rows) == 11807
+
+    for r in repaired_rows:
+        assert r["coordenada_fuera_bolivia"] == "false"
+        lat = float(r["latitud"])
+        lon = float(r["longitud"])
+        lat_raw = float(r["latitud_raw"])
+        lon_raw = float(r["longitud_raw"])
+        assert math.isclose(lat, -lat_raw, abs_tol=1e-12)
+        assert math.isclose(lon, -lon_raw, abs_tol=1e-12)
+        assert BOLIVIA_LAT_MIN <= lat <= BOLIVIA_LAT_MAX
+        assert BOLIVIA_LON_MIN <= lon <= BOLIVIA_LON_MAX
+
+    by_paf = {int(r["codigoPAF"]): r for r in puntos}
+    # Spot-check E-fectivo ESPM S.A. (31671) and Pro Mujer IFD (19705)
+    assert by_paf[31671]["coordenada_reparada"] == "true"
+    assert math.isclose(float(by_paf[31671]["latitud"]), -float(by_paf[31671]["latitud_raw"]), abs_tol=1e-12)
+    assert by_paf[19705]["coordenada_reparada"] == "true"
+
+    quarantined_ids = {int(r["codigoPAF"]) for r in quarantined_rows}
+    assert quarantined_ids == EXPECTED_QUARANTINE_PAF_IDS
+    for r in quarantined_rows:
+        assert r["coordenada_reparada"] == "false"
+        assert float(r["latitud"]) == float(r["latitud_raw"])
+        assert float(r["longitud"]) == float(r["longitud_raw"])
+
+    for r in native_valid_rows:
+        assert float(r["latitud"]) == float(r["latitud_raw"])
+        assert float(r["longitud"]) == float(r["longitud_raw"])
+
+
+def test_coordinate_reconciliation_synthetic_boundaries() -> None:
+    # Exact inclusive bbox corners
+    assert reconcile_coordinates(-23.0, -70.0) == (-23.0, -70.0, False, False)
+    assert reconcile_coordinates(-9.5, -57.0) == (-9.5, -57.0, False, False)
+
+    # Just outside bbox -> quarantined
+    assert reconcile_coordinates(-23.0001, -65.0) == (-23.0001, -65.0, False, True)
+    assert reconcile_coordinates(-16.0, -70.0001) == (-16.0, -70.0001, False, True)
+
+    # Both signs inverted -> repaired
+    assert reconcile_coordinates(16.5, 68.15) == (-16.5, -68.15, True, False)
+
+    # Single-axis sign error -> NOT guessed, quarantined
+    assert reconcile_coordinates(16.5, -68.15) == (16.5, -68.15, False, True)
+
+    # Origin (0, 0) -> quarantined
+    assert reconcile_coordinates(0.0, 0.0) == (0.0, 0.0, False, True)
+
+
+# =============================================================================
+# Group F — Normalization, tipoEntidad Parsing & File Hygiene
+# =============================================================================
+
+
+def test_whitespace_trimming_and_potosi_normalization() -> None:
+    puntos = _load_csv_dicts(PROCESSED_DIR / "puntos_atencion.csv")
+    entidades = _load_csv_dicts(PROCESSED_DIR / "entidades_mercado.csv")
+    tipos = _load_csv_dicts(PROCESSED_DIR / "tipos_punto_atencion.csv")
+
+    for r in puntos:
+        assert r["ctipoSucursal"] == r["ctipoSucursal"].strip()
+        assert r["tentidadSigla"] == r["tentidadSigla"].strip()
+        assert r["departamento"] != "Potosi"
+
+    potosi_rows = [r for r in puntos if r["departamento"] == "Potosí"]
+    assert len(potosi_rows) == 602
+    assert all(r["departamento_raw"] == "Potosi" for r in potosi_rows)
+
+    for r in entidades:
+        assert r["sigla"] == r["sigla"].strip()
+
+    assert len(tipos) == 31
+    for r in tipos:
+        for val in r.values():
+            assert val == val.strip()
+
+
+def test_tipo_entidad_dict_parsing_and_referential_integrity() -> None:
+    entidades = _load_csv_dicts(PROCESSED_DIR / "entidades_mercado.csv")
+    tipos = _load_csv_dicts(PROCESSED_DIR / "tipos_punto_atencion.csv")
+    puntos = _load_csv_dicts(PROCESSED_DIR / "puntos_atencion.csv")
+
+    assert len(entidades) == 344
+    assert "tipoEntidad" not in entidades[0]
+
+    distinct_codes: set[str] = set()
+    entidad_by_id: dict[int, dict[str, str]] = {}
+    for r in entidades:
+        code = r["tipo_entidad_codigo"]
+        m = re.fullmatch(r"T(\d{3})", code)
+        assert m is not None
+        assert int(r["centidad_tipo"]) == int(m.group(1))
+        assert r["tipo_entidad_nombre"].strip() != ""
+        assert r["tipo_entidad_estado"] == "A"
+        assert r["tipo_entidad_vigente"] == "true"
+        distinct_codes.add(code)
+        entidad_by_id[int(r["codEntidad"])] = r
+
+    assert len(distinct_codes) == 18
+
+    valid_tipo_codes = {r["ccodigo"] for r in tipos}
+    for p in puntos:
+        ent_id = int(p["codigoEntidad"])
+        assert ent_id in entidad_by_id
+        assert p["ctipoSucursal"] in valid_tipo_codes
+        assert int(p["centidadTipo"]) == int(entidad_by_id[ent_id]["centidad_tipo"])
+
+
+def test_processed_csv_no_contenido_html_no_bom_pure_lf() -> None:
+    for filename in (
+        "puntos_atencion.csv",
+        "entidades_mercado.csv",
+        "tipos_punto_atencion.csv",
+    ):
+        raw_bytes = (PROCESSED_DIR / filename).read_bytes()
+        assert not raw_bytes.startswith(b"\xef\xbb\xbf"), f"BOM found in {filename}"
+        assert b"\r" not in raw_bytes, f"CR byte found in {filename}"
+        raw_bytes.decode("utf-8")
+
+    puntos = _load_csv_dicts(PROCESSED_DIR / "puntos_atencion.csv")
+    cols = set(puntos[0].keys())
+    assert "contenidoHTML" not in cols
+    assert "cod_entidad" not in cols
+    for required in ("html_direccion", "html_telefono", "html_horarios_json", "slug_paf"):
+        assert required in cols
+
+    empty_phones = 0
+    for r in puntos:
+        if r["html_telefono"] == "":
+            empty_phones += 1
+        horarios = json.loads(r["html_horarios_json"])
+        assert isinstance(horarios, list)
+        assert all(isinstance(h, str) for h in horarios)
+    assert empty_phones == 5771
+
+
+# =============================================================================
+# Group G — CSV <-> Parquet Parity & Compact GeoJSON
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("dataset_name", "expected_rows"),
+    [
+        ("puntos_atencion", 11814),
+        ("entidades_mercado", 344),
+        ("tipos_punto_atencion", 31),
+    ],
+)
+def test_csv_parquet_exact_parity_all_datasets(
+    dataset_name: str,
+    expected_rows: int,
+) -> None:
+    csv_path = PROCESSED_DIR / f"{dataset_name}.csv"
+    pq_path = PROCESSED_DIR / f"{dataset_name}.parquet"
+
+    with csv_path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        csv_cols = reader.fieldnames
+        csv_rows = list(reader)
+
+    table = pq.read_table(pq_path)
+    assert table.schema.names == csv_cols
+    assert len(csv_rows) == expected_rows
+    assert table.num_rows == expected_rows
+
+    pq_rows = table.to_pylist()
+    for csv_row, pq_row in zip(csv_rows, pq_rows, strict=True):
+        for field in table.schema:
+            name = field.name
+            cv = csv_row[name]
+            pv = pq_row[name]
+            if pv is None:
+                assert cv == ""
+            elif pa.types.is_integer(field.type):
+                assert int(cv) == int(pv)
+            elif pa.types.is_floating(field.type):
+                assert math.isclose(float(cv), float(pv), rel_tol=0.0, abs_tol=1e-12)
+            elif pa.types.is_boolean(field.type):
+                assert (cv == "true") is bool(pv)
+            elif pa.types.is_timestamp(field.type):
+                dt_csv = datetime.fromisoformat(cv.replace("Z", "+00:00")).astimezone(
+                    timezone.utc
+                )
+                assert dt_csv == pv.astimezone(timezone.utc)
+            else:
+                assert cv == str(pv)
+
+    # DuckDB count parity between CSV (all_varchar=true) and Parquet
+    con = duckdb.connect()
+    try:
+        csv_count = con.execute(
+            f"SELECT COUNT(*) FROM read_csv_auto('{csv_path.as_posix()}', all_varchar=true)"
+        ).fetchone()[0]
+        pq_count = con.execute(
+            f"SELECT COUNT(*) FROM read_parquet('{pq_path.as_posix()}')"
+        ).fetchone()[0]
+    finally:
+        con.close()
+    assert csv_count == expected_rows
+    assert pq_count == expected_rows
+
+
+def test_processed_geojson_compact_valid_bolivia_features() -> None:
+    geo_path = PROCESSED_DIR / "puntos_atencion.geojson"
+    raw_bytes = geo_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_bytes
+    assert b"\n  " not in raw_bytes
+    # Compact minified GeoJSON (~10.02 MiB, nearly half of legacy 20.09 MiB)
+    assert len(raw_bytes) < 12 * 1024 * 1024
+
+    fc = json.loads(raw_bytes.decode("utf-8"))
+    assert fc["type"] == "FeatureCollection"
+    features = fc["features"]
+    assert len(features) == 11807
+
+    seen_ids: set[int] = set()
+    repaired_count = 0
+    for feat in features:
+        assert feat["type"] == "Feature"
+        geom = feat["geometry"]
+        assert geom["type"] == "Point"
+        lon, lat = geom["coordinates"]
+        assert BOLIVIA_LON_MIN <= lon <= BOLIVIA_LON_MAX
+        assert BOLIVIA_LAT_MIN <= lat <= BOLIVIA_LAT_MAX
+
+        props = feat["properties"]
+        assert "contenidoHTML" not in props
+        assert isinstance(props["horarios"], list)
+        paf_id = int(props["codigoPAF"])
+        assert paf_id not in EXPECTED_QUARANTINE_PAF_IDS
+        seen_ids.add(paf_id)
+        if props["coordenada_reparada"]:
+            repaired_count += 1
+
+    assert len(seen_ids) == 11807
+    assert repaired_count == EXPECTED_REPAIRED_COUNT
+
+
+# =============================================================================
+# Group H — Audit Report Accuracy, Determinism & End-to-End CLI
+# =============================================================================
+
+
+def test_reconciliation_report_accuracy_and_sha256_integrity() -> None:
+    report_path = PROCESSED_DIR / "reconciliation_report.json"
+    raw_bytes = report_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_bytes
+
+    report = json.loads(raw_bytes.decode("utf-8"))
+    assert report["schema_version"] == "1.0"
+    assert report["deduplication"]["raw_rows"] == 11828
+    assert report["deduplication"]["kept_rows"] == 11814
+    assert report["deduplication"]["dropped_rows"] == 14
+    assert report["deduplication"]["ties"] == 0
+    assert report["deduplication"]["remaining_mismatches"] == 0
+    assert {
+        d["codigoPAF"] for d in report["deduplication"]["dropped_details"]
+    } == EXPECTED_DUPLICATE_PAF_IDS
+
+    coords = report["coordinates"]
+    assert coords["total_rows"] == 11814
+    assert coords["valid_native_rows"] == 11774
+    assert coords["repaired_rows"] == EXPECTED_REPAIRED_COUNT
+    assert coords["quarantined_rows"] == len(EXPECTED_QUARANTINE_PAF_IDS)
+    assert coords["mappable_bolivia_rows"] == 11807
+    assert {
+        d["codigoPAF"] for d in coords["quarantined_details"]
+    } == EXPECTED_QUARANTINE_PAF_IDS
+
+    norm = report["normalization"]
+    assert norm["ctipo_sucursal_trimmed_rows"] == 11814
+    assert norm["tentidad_sigla_trimmed_rows"] == 16
+    assert norm["entidades_sigla_trimmed_rows"] == 19
+    assert norm["departamento_accent_repaired_rows"] == 602
+    assert norm["tipo_entidad_parsed_rows"] == 344
+    assert norm["tipo_entidad_parse_errors"] == 0
+    assert norm["contenido_html_dropped"] is True
+    assert norm["embedded_crlf_eliminated"] == 3986
+    assert norm["html_telefono_null_rows"] == 5771
+
+    for check_ok in report["parity_checks"].values():
+        assert check_ok is True
+
+    # Live SHA-256 verification for all raw inputs and processed outputs
+    for info in report["inputs"].values():
+        disk_path = REPO_ROOT / info["path"]
+        assert sha256_file(disk_path) == info["sha256"]
+        assert disk_path.stat().st_size == info["byte_size"]
+
+    for filename, info in report["outputs"].items():
+        disk_path = PROCESSED_DIR / filename
+        assert sha256_file(disk_path) == info["sha256"]
+        assert disk_path.stat().st_size == info["byte_size"]
+
+
+def test_cli_transform_end_to_end_and_deterministic_reproducibility(
+    tmp_path: Path,
+) -> None:
+    out_dir = tmp_path / "processed"
+    runner = CliRunner()
+    result = runner.invoke(
+        cli_main,
+        [
+            "transform",
+            "--raw-dir",
+            str(RAW_DIR),
+            "--processed-dir",
+            str(out_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+
+    expected_files = [
+        "entidades_mercado.csv",
+        "entidades_mercado.parquet",
+        "puntos_atencion.csv",
+        "puntos_atencion.geojson",
+        "puntos_atencion.parquet",
+        "reconciliation_report.json",
+        "tipos_punto_atencion.csv",
+        "tipos_punto_atencion.parquet",
+    ]
+    for filename in expected_files:
+        committed = PROCESSED_DIR / filename
+        regenerated = out_dir / filename
+        assert regenerated.is_file(), f"Missing regenerated file {filename}"
+        assert sha256_file(regenerated) == sha256_file(committed), (
+            f"Non-deterministic output detected for {filename}"
+        )
+
+
+# =============================================================================
+# Group I — Regression & Adversarial Hardening Tests (M1 Remediation)
+# =============================================================================
+
+
+def _write_synthetic_catalogs(raw_dir: Path, *, razon_social: str = "Banco Demo S.A.") -> None:
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    with (raw_dir / "entidades_mercado.csv").open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=["codEntidad", "codEnvio", "razonSocial", "sigla", "tipoEntidad", "estadoRegistro"],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "codEntidad": "100",
+                "codEnvio": "E100",
+                "razonSocial": razon_social,
+                "sigla": "BMD ",
+                "tipoEntidad": "{'codTipo': 'T001', 'nombre': 'Banco Múltiple', 'estadoRegistro': 'A', 'bvigente': True}",
+                "estadoRegistro": "A",
+            }
+        )
+    with (raw_dir / "puntosAtencion_tipos.csv").open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=["cgrupo", "desGrupo", "ccodigo", "tnombre", "tdescripcion"],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "cgrupo": "CA",
+                "desGrupo": "Cajero Automático",
+                "ccodigo": "S05",
+                "tnombre": "Cajero",
+                "tdescripcion": "Cajero Automático",
+            }
+        )
+
+
+def test_extract_all_to_run_transform_offline_round_trip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "offline-roundtrip-token")
+    raw_dir = tmp_path / "raw"
+    proc_dir = tmp_path / "processed"
+    _write_synthetic_catalogs(raw_dir)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "codigoPAF": 5001,
+                        "numeroSucursal": 1,
+                        "codigoEntidad": 100,
+                        "entidad": "Banco Demo S.A.",
+                        "fechaModificacion": "2025-06-15T14:30:45.000+0000",
+                        "estado": True,
+                        "latitud": -16.5,
+                        "longitud": -68.15,
+                        "contenidoHTML": "<strong>Direccion:</strong> Av. Arce 100<strong>Teléfono:</strong> 2-2111111<strong>Horarios de Atención:</strong><br/>LU-08:30-16:30",
+                        "tipoPAF": "Cajero",
+                        "departamento": "La Paz",
+                        "centidadTipo": 1,
+                        "desGrupo": "Cajero Automático",
+                        "tdescripcion": "Cajero Automático",
+                        "cgrupo": "CA",
+                        "tentidadSigla": "BMD ",
+                        "ctipoSucursal": "S05 ",
+                    },
+                    # Cross-contaminated wrong entity (must be filtered)
+                    {
+                        "codigoPAF": 5002,
+                        "numeroSucursal": 2,
+                        "codigoEntidad": 999,
+                        "entidad": "Wrong Bank",
+                        "fechaModificacion": "2025-06-15T14:30:45.000+0000",
+                        "estado": True,
+                        "latitud": -16.5,
+                        "longitud": -68.15,
+                        "contenidoHTML": "<strong>Direccion:</strong> Calle X",
+                        "tipoPAF": "Cajero",
+                        "departamento": "La Paz",
+                        "centidadTipo": 1,
+                        "desGrupo": "Cajero Automático",
+                        "tdescripcion": "Cajero Automático",
+                        "cgrupo": "CA",
+                        "tentidadSigla": "WRG",
+                        "ctipoSucursal": "S05 ",
+                    },
+                ]
+            },
+        )
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        summary = extractor.extract_all(
+            raw_dir,
+            departamentos=["2"],
+            entidades=[100],
+            grupos=["CA"],
+        )
+
+    assert summary.mismatched_items_filtered == 1
+    assert summary.rows_written == 1
+    assert summary.manifest_path == raw_dir / "manifest.json"
+    assert verify_raw_manifest(raw_dir) == []
+
+    # Verify extracted CSV contains cod_departamento AND query provenance columns
+    extracted_rows = _load_csv_dicts(summary.output_csv)
+    assert len(extracted_rows) == 1
+    assert extracted_rows[0]["cod_departamento"] == "2"
+    assert extracted_rows[0]["query_cod_departamento"] == "2"
+    assert extracted_rows[0]["query_cod_entidad"] == "100"
+    assert extracted_rows[0]["query_cgrupo"] == "CA"
+
+    result = run_transform(raw_dir=raw_dir, processed_dir=proc_dir, verify_raw=True)
+    assert result.report["deduplication"]["kept_rows"] == 1
+    assert result.report["coordinates"]["mappable_bolivia_rows"] == 1
+    assert all(result.report["parity_checks"].values())
+    assert (proc_dir / "puntos_atencion.csv").is_file()
+    assert (proc_dir / "puntos_atencion.parquet").is_file()
+    assert (proc_dir / "puntos_atencion.geojson").is_file()
+    assert result.report_path.is_file()
+
+    # Also verify run_transform falls back to query_cod_departamento / query_cod_entidad
+    # when cod_departamento is absent in a synthetic CSV
+    fallback_raw = tmp_path / "fallback_raw"
+    _write_synthetic_catalogs(fallback_raw)
+    fallback_fields = [c for c in extracted_rows[0].keys() if c != "cod_departamento"]
+    with (fallback_raw / "puntosAtencion_busqueda_completo.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as fh:
+        writer = csv.DictWriter(fh, fieldnames=fallback_fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerow({k: extracted_rows[0][k] for k in fallback_fields})
+    res_fallback = run_transform(
+        raw_dir=fallback_raw,
+        processed_dir=tmp_path / "fallback_processed",
+        verify_raw=False,
+    )
+    assert res_fallback.report["deduplication"]["kept_rows"] == 1
+
+    # Verify deduplicate_paf_rows uses query_cod_entidad when cod_entidad is absent
+    kept_q, audit_q = deduplicate_paf_rows(
+        [
+            {
+                "codigoPAF": "5001",
+                "codigoEntidad": "100",
+                "query_cod_entidad": "999",
+                "ctipoSucursal": "S05 ",
+                "cgrupo": "CA",
+            },
+            {
+                "codigoPAF": "5001",
+                "codigoEntidad": "100",
+                "query_cod_entidad": "100",
+                "ctipoSucursal": "S05 ",
+                "cgrupo": "CA",
+            },
+        ],
+        {"S05": "CA"},
+    )
+    assert len(kept_q) == 1
+    assert kept_q[0]["query_cod_entidad"] == "100"
+    assert audit_q["dropped_rows"] == 1
+    assert audit_q["remaining_mismatches"] == 0
+
+    # Verify missing both cod_departamento and query_cod_departamento raises ValueError
+    missing_dept_raw = tmp_path / "missing_dept_raw"
+    _write_synthetic_catalogs(missing_dept_raw)
+    no_dept_fields = [
+        c
+        for c in extracted_rows[0].keys()
+        if c not in ("cod_departamento", "query_cod_departamento")
+    ]
+    with (missing_dept_raw / "puntosAtencion_busqueda_completo.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as fh:
+        writer = csv.DictWriter(fh, fieldnames=no_dept_fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerow({k: extracted_rows[0][k] for k in no_dept_fields})
+    with pytest.raises(ValueError, match="Missing cod_departamento"):
+        run_transform(
+            raw_dir=missing_dept_raw,
+            processed_dir=tmp_path / "missing_dept_processed",
+            verify_raw=False,
+        )
+
+
+def test_extract_all_output_outside_raw_dir_preserves_raw_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ASFI_API_KEY", "offline-token")
+    raw_dir = tmp_path / "raw"
+    other_dir = tmp_path / "exports"
+    _write_synthetic_catalogs(raw_dir)
+    sentinel_manifest = raw_dir / "manifest.json"
+    sentinel_bytes = b'{"sentinel": true}\n'
+    sentinel_manifest.write_bytes(sentinel_bytes)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[{"codigoPAF": 7001, "codigoEntidad": 100, "cgrupo": "CA"}],
+        )
+
+    out_csv = other_dir / "out.csv"
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        summary = extractor.extract_all(
+            raw_dir,
+            output_csv=out_csv,
+            departamentos=["1"],
+            entidades=[100],
+            grupos=["CA"],
+        )
+
+    assert sentinel_manifest.read_bytes() == sentinel_bytes
+    assert summary.manifest_path == other_dir / "manifest.json"
+    assert summary.manifest_path.is_file()
+    out_manifest = json.loads(summary.manifest_path.read_text(encoding="utf-8"))
+    assert [f["filename"] for f in out_manifest["files"]] == ["out.csv"]
+    assert verify_raw_manifest(other_dir) == []
+
+
+def test_verify_raw_manifest_handles_invalid_utf8_and_non_dict_manifest(
+    tmp_path: Path,
+) -> None:
+    raw_copy = tmp_path / "raw_copy"
+    _write_synthetic_catalogs(raw_copy)
+    write_raw_manifest(
+        raw_copy,
+        files=["entidades_mercado.csv", "puntosAtencion_tipos.csv"],
+    )
+
+    # 1. Corrupt 1 byte to invalid UTF-8 (0xFF)
+    target_csv = raw_copy / "entidades_mercado.csv"
+    original = bytearray(target_csv.read_bytes())
+    original[0] = 0xFF
+    target_csv.write_bytes(bytes(original))
+
+    errors = verify_raw_manifest(raw_copy)
+    assert any("sha256 mismatch" in e for e in errors)
+    assert any("failed to parse as UTF-8 CSV" in e for e in errors)
+
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        ["verify-raw", "--raw-dir", str(raw_copy), "--json"],
+    )
+    assert res.exit_code == 1
+    payload = json.loads(res.output)
+    assert payload["ok"] is False
+    assert any("sha256 mismatch" in e for e in payload["errors"])
+    assert any("failed to parse as UTF-8 CSV" in e for e in payload["errors"])
+
+    # 2. Non-dict JSON manifest ([]) and non-dict file entry
+    list_manifest = tmp_path / "list_manifest.json"
+    list_manifest.write_text("[]\n", encoding="utf-8")
+    list_errors = verify_raw_manifest(raw_copy, manifest_path=list_manifest)
+    assert len(list_errors) == 1
+    assert "JSON object" in list_errors[0]
+
+    bad_entry_manifest = tmp_path / "bad_entry_manifest.json"
+    bad_entry_manifest.write_text('{"files": ["not-a-dict"]}\n', encoding="utf-8")
+    entry_errors = verify_raw_manifest(raw_copy, manifest_path=bad_entry_manifest)
+    assert any("must be a JSON object" in e for e in entry_errors)
+
+
+def test_extract_payload_items_rejects_error_dict_without_content() -> None:
+    assert extract_payload_items({"content": None}) == []
+    assert extract_payload_items({"content": [{"codigoPAF": 1}]}) == [{"codigoPAF": 1}]
+    with pytest.raises(ASFIRequestError):
+        extract_payload_items({"error": "internal failure", "status": 500})
+
+
+def test_safe_int_and_extract_all_filter_and_dedup_floatified_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _safe_int(True) is None
+    assert _safe_int(False) is None
+    assert _safe_int(200.0) == 200
+    assert _safe_int("999.0") == 999
+    assert _safe_int("200.5") is None
+    assert _safe_int(float("nan")) is None
+    assert _safe_int(float("inf")) is None
+
+    monkeypatch.setenv("ASFI_API_KEY", "offline-token")
+    raw_dir = tmp_path / "raw"
+    _write_synthetic_catalogs(raw_dir)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {"codigoPAF": "100.0", "codigoEntidad": "999.0", "cgrupo": "CA"},
+                {"codigoPAF": 200.0, "codigoEntidad": 100.0, "cgrupo": "CA"},
+                {"codigoPAF": 200, "codigoEntidad": 100, "cgrupo": "CA"},
+            ],
+        )
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        summary = extractor.extract_all(
+            raw_dir,
+            departamentos=["2"],
+            entidades=[100],
+            grupos=["CA"],
+        )
+
+    assert summary.mismatched_items_filtered == 1
+    assert summary.duplicate_pafs_skipped == 1
+    assert summary.rows_written == 1
+
+
+def test_nan_inf_rejected_in_extract_config_and_retry_after() -> None:
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            ExtractConfig(delay_seconds=bad)
+        with pytest.raises(ValueError):
+            ExtractConfig(timeout_seconds=bad)
+        with pytest.raises(ValueError):
+            ExtractConfig(backoff_base_seconds=bad)
+
+    assert _parse_retry_after("nan") is None
+    assert _parse_retry_after("NaN") is None
+    assert _parse_retry_after("inf") is None
+    assert _parse_retry_after("-inf") is None
+    assert _parse_retry_after("-5") is None
+    assert _parse_retry_after("2.5") == 2.5
+
+
+def test_cli_extract_dry_run_validation_whitespace_key_and_total_combinations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = CliRunner()
+
+    # Invalid numeric params rejected even with --dry-run
+    for bad_args in (
+        ["--delay", "-1"],
+        ["--delay", "nan"],
+        ["--timeout", "0"],
+        ["--timeout", "inf"],
+        ["--max-retries", "0"],
+    ):
+        res = runner.invoke(
+            cli_main,
+            ["extract", "--raw-dir", str(RAW_DIR), "--dry-run", *bad_args],
+        )
+        assert res.exit_code != 0
+
+    # Whitespace-only ASFI_API_KEY reports api_key_configured: false
+    monkeypatch.setenv("ASFI_API_KEY", "   ")
+    res_ws = runner.invoke(
+        cli_main,
+        ["extract", "--raw-dir", str(RAW_DIR), "--dry-run"],
+    )
+    assert res_ws.exit_code == 0, res_ws.output
+    data_ws = json.loads(res_ws.output)
+    assert data_ws["api_key_configured"] is False
+    assert data_ws["departamentos_count"] == 9
+    assert data_ws["entidades_count"] == 344
+    assert data_ws["grupos_count"] == 7
+    assert data_ws["total_combinations"] == 9 * 344 * 7
+
+    # Deduplicated --dept / --entidad / --grupo reflected in dry-run total_combinations
+    monkeypatch.setenv("ASFI_API_KEY", "valid-key")
+    res_filtered = runner.invoke(
+        cli_main,
+        [
+            "extract",
+            "--raw-dir",
+            str(RAW_DIR),
+            "--dry-run",
+            "--dept",
+            "1",
+            "--dept",
+            "1",
+            "--dept",
+            "2",
+            "--entidad",
+            "3",
+            "--entidad",
+            "3",
+            "--grupo",
+            "CA",
+        ],
+    )
+    assert res_filtered.exit_code == 0, res_filtered.output
+    data_filtered = json.loads(res_filtered.output)
+    assert data_filtered["api_key_configured"] is True
+    assert data_filtered["departamentos_count"] == 2
+    assert data_filtered["entidades_count"] == 1
+    assert data_filtered["grupos_count"] == 1
+    assert data_filtered["total_combinations"] == 2
+
+    # Missing raw-dir catalogs handled gracefully with null counts
+    res_missing = runner.invoke(
+        cli_main,
+        ["extract", "--raw-dir", str(tmp_path / "does_not_exist"), "--dry-run"],
+    )
+    assert res_missing.exit_code == 0, res_missing.output
+    data_missing = json.loads(res_missing.output)
+    assert data_missing["departamentos_count"] == 9
+    assert data_missing["entidades_count"] is None
+    assert data_missing["grupos_count"] is None
+    assert data_missing["total_combinations"] is None
+
+
+def test_html_fallback_unrelated_strong_reordered_fields_and_dept_dedup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Unrelated <strong> tag must not block plain-text fallback
+    html_unrelated_strong = (
+        "<div><strong>Aviso Importante</strong><br/>"
+        "Teléfono: 2-2445566<br/>"
+        "Dirección: Av. Camacho N° 500<br/>"
+        "Horarios de Atención:<br/>LU-08:30-16:30</div>"
+    )
+    parsed = parse_strong_html_sections(html_unrelated_strong)
+    assert parsed["telefono"] == "2-2445566"
+    assert parsed["direccion"] == "Av. Camacho N° 500"
+    assert parsed["horarios"] == ["LU-08:30-16:30"]
+
+    # Reordered plain text without <strong>: Teléfono before Dirección
+    reordered_plain = "Teléfono: 3-3112233\nDirección: Calle Libertad 42\nHorarios de Atención:\nLU-09:00-15:00"
+    parsed_reordered = parse_strong_html_sections(reordered_plain)
+    assert parsed_reordered["telefono"] == "3-3112233"
+    assert parsed_reordered["direccion"] == "Calle Libertad 42"
+    assert parsed_reordered["horarios"] == ["LU-09:00-15:00"]
+
+    # Duplicate departamentos deduplicated in extract_all()
+    monkeypatch.setenv("ASFI_API_KEY", "offline-token")
+    raw_dir = tmp_path / "raw"
+    _write_synthetic_catalogs(raw_dir)
+    requested_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_paths.append(request.url.path)
+        return httpx.Response(200, json=[])
+
+    with ASFIExtractor(
+        ExtractConfig(delay_seconds=0.0),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=lambda _: None,
+    ) as extractor:
+        summary = extractor.extract_all(
+            raw_dir,
+            departamentos=["1", "1", "2", "1"],
+            entidades=[100],
+            grupos=["CA"],
+        )
+    assert summary.total_combinations == 2
+    assert len(requested_paths) == 2
+    assert requested_paths[0].endswith("/1/100/CA")
+    assert requested_paths[1].endswith("/2/100/CA")
+
+
+def test_build_raw_manifest_mixed_precision_utc_timestamp_ordering(
+    tmp_path: Path,
+) -> None:
+    raw_dir = tmp_path / "raw_ts"
+    raw_dir.mkdir()
+    csv_path = raw_dir / "puntosAtencion_busqueda_completo.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["codigoPAF", "fechaModificacion"], lineterminator="\n")
+        writer.writeheader()
+        writer.writerow({"codigoPAF": "1", "fechaModificacion": "2026-04-02T22:34:38Z"})
+        writer.writerow({"codigoPAF": "2", "fechaModificacion": "2026-04-02T22:34:38.500Z"})
+
+    manifest = build_raw_manifest(raw_dir, files=["puntosAtencion_busqueda_completo.csv"])
+    assert manifest["temporal_coverage"]["min_fecha_modificacion"] == "2026-04-02T22:34:38Z"
+    assert manifest["temporal_coverage"]["max_fecha_modificacion"] == "2026-04-02T22:34:38.500Z"
+
+
+def test_transform_normalizes_embedded_crlf_and_cr_to_lf(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw_crlf"
+    proc_dir = tmp_path / "proc_crlf"
+    _write_synthetic_catalogs(raw_dir, razon_social="Banco Test\r\nS.A.\rCentral")
+
+    with (raw_dir / "puntosAtencion_busqueda_completo.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=[
+                "codigoPAF",
+                "numeroSucursal",
+                "codigoEntidad",
+                "entidad",
+                "fechaModificacion",
+                "estado",
+                "latitud",
+                "longitud",
+                "contenidoHTML",
+                "tipoPAF",
+                "departamento",
+                "centidadTipo",
+                "desGrupo",
+                "tdescripcion",
+                "cgrupo",
+                "tentidadSigla",
+                "ctipoSucursal",
+                "cod_departamento",
+                "cod_entidad",
+                "html_direccion",
+                "html_telefono",
+                "html_horarios_json",
+                "slug_paf",
+            ],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "codigoPAF": "9001",
+                "numeroSucursal": "1",
+                "codigoEntidad": "100",
+                "entidad": 'Banco "Andino",\r\nS.A.',
+                "fechaModificacion": "2025-06-15T14:30:45.000+0000",
+                "estado": "True",
+                "latitud": "-16.5",
+                "longitud": "-68.15",
+                "contenidoHTML": "<div>raw\r\nhtml</div>",
+                "tipoPAF": "Cajero",
+                "departamento": "La Paz",
+                "centidadTipo": "1",
+                "desGrupo": "Cajero Automático",
+                "tdescripcion": "Cajero\r\nAutomático",
+                "cgrupo": "CA",
+                "tentidadSigla": "BMD ",
+                "ctipoSucursal": "S05 ",
+                "cod_departamento": "2",
+                "cod_entidad": "100",
+                "html_direccion": 'Av. "6 de Agosto", N° 123\r\nPiso 2\rOf. 4',
+                "html_telefono": "2-2111111\r\nInt. 2",
+                "html_horarios_json": json.dumps(["LU-08:30\r\n16:30"]),
+                "slug_paf": "9001-banco-andino",
+            }
+        )
+
+    result = run_transform(raw_dir=raw_dir, processed_dir=proc_dir, verify_raw=False)
+    assert all(result.report["parity_checks"].values())
+    for csv_name in (
+        "puntos_atencion.csv",
+        "entidades_mercado.csv",
+        "tipos_punto_atencion.csv",
+    ):
+        assert b"\r" not in (proc_dir / csv_name).read_bytes()
+
+    puntos = _load_csv_dicts(proc_dir / "puntos_atencion.csv")
+    assert puntos[0]["html_direccion"] == 'Av. "6 de Agosto", N° 123\nPiso 2\nOf. 4'
+    assert puntos[0]["entidad"] == 'Banco "Andino",\nS.A.'
+    assert json.loads(puntos[0]["html_horarios_json"]) == ["LU-08:30\n16:30"]
+    entidades = _load_csv_dicts(proc_dir / "entidades_mercado.csv")
+    assert entidades[0]["razonSocial"] == "Banco Test\nS.A.\nCentral"
+
+
+def test_transform_rejects_non_finite_coordinates(tmp_path: Path) -> None:
+    for lat, lon in (
+        (float("nan"), -68.15),
+        (-16.5, float("nan")),
+        (float("inf"), -68.15),
+        (-16.5, float("-inf")),
+    ):
+        with pytest.raises(ValueError, match="finite"):
+            reconcile_coordinates(lat, lon)
+
+    for bad_lat in ("nan", "inf", "-inf"):
+        raw_dir = tmp_path / f"raw_{bad_lat}"
+        _write_synthetic_catalogs(raw_dir)
+        with (raw_dir / "puntosAtencion_busqueda_completo.csv").open(
+            "w", encoding="utf-8", newline=""
+        ) as fh:
+            writer = csv.DictWriter(
+                fh,
+                fieldnames=[
+                    "codigoPAF",
+                    "numeroSucursal",
+                    "codigoEntidad",
+                    "entidad",
+                    "fechaModificacion",
+                    "estado",
+                    "latitud",
+                    "longitud",
+                    "contenidoHTML",
+                    "tipoPAF",
+                    "departamento",
+                    "centidadTipo",
+                    "desGrupo",
+                    "tdescripcion",
+                    "cgrupo",
+                    "tentidadSigla",
+                    "ctipoSucursal",
+                    "cod_departamento",
+                    "cod_entidad",
+                    "html_direccion",
+                    "html_telefono",
+                    "html_horarios_json",
+                    "slug_paf",
+                ],
+                lineterminator="\n",
+            )
+            writer.writeheader()
+            writer.writerow(
+                {
+                    "codigoPAF": "9100",
+                    "numeroSucursal": "1",
+                    "codigoEntidad": "100",
+                    "entidad": "Banco Demo S.A.",
+                    "fechaModificacion": "2025-06-15T14:30:45.000+0000",
+                    "estado": "True",
+                    "latitud": bad_lat,
+                    "longitud": "-68.15",
+                    "contenidoHTML": "",
+                    "tipoPAF": "Cajero",
+                    "departamento": "La Paz",
+                    "centidadTipo": "1",
+                    "desGrupo": "Cajero Automático",
+                    "tdescripcion": "Cajero Automático",
+                    "cgrupo": "CA",
+                    "tentidadSigla": "BMD",
+                    "ctipoSucursal": "S05 ",
+                    "cod_departamento": "2",
+                    "cod_entidad": "100",
+                    "html_direccion": "Av. Arce",
+                    "html_telefono": "",
+                    "html_horarios_json": "[]",
+                    "slug_paf": "9100-banco-demo",
+                }
+            )
+
+        with pytest.raises(ValueError, match="Non-finite coordinates"):
+            run_transform(
+                raw_dir=raw_dir,
+                processed_dir=tmp_path / f"proc_{bad_lat}",
+                verify_raw=False,
+            )
+
+
+def test_unknown_ctipo_sucursal_raises_value_error_and_clean_cli_exit(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="Unknown ctipoSucursal"):
+        deduplicate_paf_rows(
+            [
+                {
+                    "codigoPAF": "10",
+                    "codigoEntidad": "100",
+                    "cod_entidad": "100",
+                    "ctipoSucursal": "Z99 ",
+                    "cgrupo": "CA",
+                }
+            ],
+            {"S05": "CA"},
+        )
+
+    raw_dir = tmp_path / "raw_unknown_ctipo"
+    _write_synthetic_catalogs(raw_dir)
+    with (raw_dir / "puntosAtencion_busqueda_completo.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=[
+                "codigoPAF",
+                "numeroSucursal",
+                "codigoEntidad",
+                "entidad",
+                "fechaModificacion",
+                "estado",
+                "latitud",
+                "longitud",
+                "contenidoHTML",
+                "tipoPAF",
+                "departamento",
+                "centidadTipo",
+                "desGrupo",
+                "tdescripcion",
+                "cgrupo",
+                "tentidadSigla",
+                "ctipoSucursal",
+                "cod_departamento",
+                "cod_entidad",
+                "html_direccion",
+                "html_telefono",
+                "html_horarios_json",
+                "slug_paf",
+            ],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "codigoPAF": "9200",
+                "numeroSucursal": "1",
+                "codigoEntidad": "100",
+                "entidad": "Banco Demo S.A.",
+                "fechaModificacion": "2025-06-15T14:30:45.000+0000",
+                "estado": "True",
+                "latitud": "-16.5",
+                "longitud": "-68.15",
+                "contenidoHTML": "",
+                "tipoPAF": "Cajero",
+                "departamento": "La Paz",
+                "centidadTipo": "1",
+                "desGrupo": "Cajero Automático",
+                "tdescripcion": "Cajero Automático",
+                "cgrupo": "CA",
+                "tentidadSigla": "BMD",
+                "ctipoSucursal": "Z99 ",
+                "cod_departamento": "2",
+                "cod_entidad": "100",
+                "html_direccion": "Av. Arce",
+                "html_telefono": "",
+                "html_horarios_json": "[]",
+                "slug_paf": "9200-banco-demo",
+            }
+        )
+
+    runner = CliRunner()
+    res = runner.invoke(
+        cli_main,
+        [
+            "transform",
+            "--raw-dir",
+            str(raw_dir),
+            "--processed-dir",
+            str(tmp_path / "proc_unknown_ctipo"),
+            "--no-verify-raw",
+        ],
+    )
+    assert res.exit_code == 1
+    assert "Unknown ctipoSucursal" in res.output
+    assert "Traceback" not in res.output
+
+
+def test_sub_millisecond_timestamp_consistency_and_strict_tipo_entidad(
+    tmp_path: Path,
+) -> None:
+    # parse_tipo_entidad rejects non-str nombre / estadoRegistro
+    with pytest.raises(ValueError, match="nombre"):
+        parse_tipo_entidad(
+            "{'codTipo': 'T001', 'nombre': None, 'estadoRegistro': 'A', 'bvigente': True}"
+        )
+    with pytest.raises(ValueError, match="estadoRegistro"):
+        parse_tipo_entidad(
+            "{'codTipo': 'T001', 'nombre': 'Banco', 'estadoRegistro': None, 'bvigente': True}"
+        )
+
+    raw_dir = tmp_path / "raw_subms"
+    proc_dir = tmp_path / "proc_subms"
+    _write_synthetic_catalogs(raw_dir)
+    with (raw_dir / "puntosAtencion_busqueda_completo.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as fh:
+        writer = csv.DictWriter(
+            fh,
+            fieldnames=[
+                "codigoPAF",
+                "numeroSucursal",
+                "codigoEntidad",
+                "entidad",
+                "fechaModificacion",
+                "estado",
+                "latitud",
+                "longitud",
+                "contenidoHTML",
+                "tipoPAF",
+                "departamento",
+                "centidadTipo",
+                "desGrupo",
+                "tdescripcion",
+                "cgrupo",
+                "tentidadSigla",
+                "ctipoSucursal",
+                "cod_departamento",
+                "cod_entidad",
+                "html_direccion",
+                "html_telefono",
+                "html_horarios_json",
+                "slug_paf",
+            ],
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "codigoPAF": "9300",
+                "numeroSucursal": "1",
+                "codigoEntidad": "100",
+                "entidad": "Banco Demo S.A.",
+                "fechaModificacion": "2025-06-15T14:30:45.000500+0000",
+                "estado": "True",
+                "latitud": "-16.5",
+                "longitud": "-68.15",
+                "contenidoHTML": "",
+                "tipoPAF": "Cajero",
+                "departamento": "La Paz",
+                "centidadTipo": "1",
+                "desGrupo": "Cajero Automático",
+                "tdescripcion": "Cajero Automático",
+                "cgrupo": "CA",
+                "tentidadSigla": "BMD",
+                "ctipoSucursal": "S05 ",
+                "cod_departamento": "2",
+                "cod_entidad": "100",
+                "html_direccion": "Av. Arce",
+                "html_telefono": "",
+                "html_horarios_json": "[]",
+                "slug_paf": "9300-banco-demo",
+            }
+        )
+
+    result = run_transform(raw_dir=raw_dir, processed_dir=proc_dir, verify_raw=False)
+    assert all(result.report["parity_checks"].values())
+    csv_ts = _load_csv_dicts(proc_dir / "puntos_atencion.csv")[0]["fechaModificacion"]
+    geo_ts = json.loads((proc_dir / "puntos_atencion.geojson").read_text(encoding="utf-8"))[
+        "features"
+    ][0]["properties"]["fechaModificacion"]
+    pq_dt = pq.read_table(proc_dir / "puntos_atencion.parquet").to_pylist()[0][
+        "fechaModificacion"
+    ]
+    assert csv_ts == "2025-06-15T14:30:45Z"
+    assert geo_ts == "2025-06-15T14:30:45Z"
+    assert pq_dt.astimezone(timezone.utc) == datetime(
+        2025, 6, 15, 14, 30, 45, tzinfo=timezone.utc
+    )
+
