@@ -1724,6 +1724,16 @@ dialog.search-dialog::backdrop {
   .site-footer-inner {
     padding: 12px 14px;
   }
+
+  #contenido {
+    scroll-margin-top: 112px;
+  }
+}
+
+@media (max-width: 360px) {
+  #contenido {
+    scroll-margin-top: 142px;
+  }
 }
 
 @media (pointer: coarse) {

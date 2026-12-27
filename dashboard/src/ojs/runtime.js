@@ -540,7 +540,7 @@ export function renderEditorialTable(container, options = {}) {
       tr.style.cursor = 'pointer';
       tr.addEventListener('click', (event) => {
         if (event.target instanceof Element && event.target.closest('a, button')) return;
-        onRowClick(row);
+        onRowClick(row, tr);
       });
     }
 

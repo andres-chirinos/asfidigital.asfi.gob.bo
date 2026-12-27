@@ -257,7 +257,16 @@ export function mountDatos() {
     renderActiveDownloads(ds);
 
     tabpanel.setAttribute('aria-busy', 'true');
-    const allRows = await loadDatasetRows(ds.slug);
+    let allRows;
+    try {
+      allRows = await loadDatasetRows(ds.slug);
+    } catch {
+      if (seq !== renderSeq) return;
+      tabpanel.innerHTML = '';
+      statusEl.textContent = `No se pudo cargar la vista previa de ${ds.tabLabel}.`;
+      tabpanel.removeAttribute('aria-busy');
+      return;
+    }
     if (seq !== renderSeq) return;
     const rawQuery = filterInput.value.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
     const rawTokens = rawQuery ? rawQuery.split(' ') : [];

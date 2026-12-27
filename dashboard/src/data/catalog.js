@@ -184,10 +184,13 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
 }
 
 export function parseDecimalCoord(raw) {
-  const normalized = String(raw ?? '').trim().replace(',', '.');
-  if (!normalized || !/^-?\d+(?:\.\d+)?$/.test(normalized)) return null;
+  const normalized = String(raw ?? '')
+    .trim()
+    .replace(/^\u2212/, '-')
+    .replace(',', '.');
+  if (!normalized || !/^[+-]?\d+(?:\.\d+)?$/.test(normalized)) return null;
   const num = Number(normalized);
-  return Number.isFinite(num) ? num : null;
+  return Number.isFinite(num) ? (num === 0 ? 0 : num) : null;
 }
 
 export function isInsideBolivia(lat, lon) {

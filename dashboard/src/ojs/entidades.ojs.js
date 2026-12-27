@@ -286,8 +286,12 @@ export function mountEntidades() {
       caption: 'Listado de entidades financieras supervisadas',
       initialSort: { key: 'pafCount', dir: 'desc' },
       highlightRow: (row) => row.codEntidad === selectedEntityId,
-      onRowClick: (row) => {
+      onRowClick: (row, tr) => {
         renderDetail(row);
+        tableEl.querySelectorAll('tbody tr.is-highlighted').forEach((el) => {
+          el.classList.remove('is-highlighted');
+        });
+        tr?.classList.add('is-highlighted');
       },
       columns: [
         {

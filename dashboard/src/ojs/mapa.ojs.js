@@ -154,9 +154,11 @@ export function mountMapa() {
   }
 
   function projectGeometry() {
-    const rect = stage.getBoundingClientRect();
-    width = Math.max(280, Math.floor(rect.width || 760));
-    height = Math.max(300, Math.floor(rect.height || 560));
+    const canvasRect = canvas.getBoundingClientRect();
+    const rawW = canvasRect.width || stage.clientWidth || 760;
+    const rawH = canvasRect.height || stage.clientHeight || 560;
+    width = Math.max(160, Math.floor(rawW));
+    height = Math.max(160, Math.floor(rawH));
     dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     canvas.width = Math.floor(width * dpr);
@@ -546,9 +548,17 @@ export function mountMapa() {
     const outsideNote = isInsideBolivia(lat, lon)
       ? ''
       : ' Las coordenadas están fuera de Bolivia; se muestran los puntos bolivianos más próximos.';
+    const count = nearestResults.length;
+    const total = filteredPoints.length;
+    const foundText =
+      count === 1
+        ? '1 punto más cercano calculado'
+        : `${count} puntos más cercanos calculados`;
+    const totalText =
+      total === 1 ? '1 ubicación visible' : `${fmtInt(total)} ubicaciones visibles`;
     const prefix = sourceLabel ? `${sourceLabel}: ` : '';
     geoStatusEl.className = 'geo-status';
-    geoStatusEl.textContent = `${prefix}5 puntos más cercanos calculados entre ${fmtInt(filteredPoints.length)} ubicaciones visibles.${outsideNote}`;
+    geoStatusEl.textContent = `${prefix}${foundText} entre ${totalText}.${outsideNote}`;
 
     if (nearestResults[0]) {
       selectedPoint = nearestResults[0].pt;
@@ -691,8 +701,8 @@ export function mountMapa() {
 
     canvas.addEventListener('pointermove', (event) => {
       const rect = canvas.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
+      const x = rect.width > 0 ? ((event.clientX - rect.left) * width) / rect.width : 0;
+      const y = rect.height > 0 ? ((event.clientY - rect.top) * height) / rect.height : 0;
       const hit = findPointAtScreen(x, y);
       if (hit !== hoveredPoint) {
         hoveredPoint = hit;
@@ -710,8 +720,8 @@ export function mountMapa() {
 
     canvas.addEventListener('click', (event) => {
       const rect = canvas.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      const y = event.clientY - rect.top;
+      const x = rect.width > 0 ? ((event.clientX - rect.left) * width) / rect.width : 0;
+      const y = rect.height > 0 ? ((event.clientY - rect.top) * height) / rect.height : 0;
       const hit = findPointAtScreen(x, y);
       if (hit) {
         selectedPoint = hit;
@@ -848,6 +858,11 @@ export function mountMapa() {
       const lon = parseDecimalCoord(geoLonInput?.value);
 
       if (lat === null || lon === null || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        userLocation = null;
+        nearestResults = [];
+        nearestListEl.innerHTML = '';
+        renderDetail(selectedPoint);
+        scheduleRender();
         geoStatusEl.className = 'geo-status is-error';
         geoStatusEl.textContent =
           'Ingrese valores numéricos válidos: latitud entre -90 y 90, longitud entre -180 y 180 (use punto o coma decimal).';
