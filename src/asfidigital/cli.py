@@ -22,6 +22,7 @@ from asfidigital.extract import (
     verify_raw_manifest,
     write_raw_manifest,
 )
+from asfidigital.odkn_builder import DEFAULT_GENERATED_AT, build_odkn_bundle
 from asfidigital.transform import run_transform
 
 
@@ -351,4 +352,104 @@ def transform_cmd(raw_dir: Path, processed_dir: Path, verify_raw: bool) -> None:
         f"quarantined={coords['quarantined_rows']}, mappable={coords['mappable_bolivia_rows']}) "
         f"-> {result.processed_dir} (report: {result.report_path})"
     )
+
+
+@main.command("build-odkn")
+@click.option(
+    "--processed-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/processed"),
+    show_default=True,
+    help="Directory containing reconciled processed datasets and reconciliation_report.json.",
+)
+@click.option(
+    "--raw-manifest",
+    type=click.Path(path_type=Path),
+    default=Path("data/raw/manifest.json"),
+    show_default=True,
+    help="Path to data/raw/manifest.json for provenance metadata.",
+)
+@click.option(
+    "--output",
+    "output_dir",
+    type=click.Path(path_type=Path),
+    default=Path("knowledge"),
+    show_default=True,
+    help="Output directory for the ODKN v0.4 / OKF v0.3 knowledge bundle.",
+)
+@click.option(
+    "--generated-at",
+    type=str,
+    default=DEFAULT_GENERATED_AT,
+    show_default=True,
+    help="Fixed UTC RFC 3339 timestamp for deterministic bundle generation.",
+)
+@click.option(
+    "--profile/--skip-profile",
+    "run_profile",
+    default=True,
+    show_default=True,
+    help="Run odkn profile to generate .odkn/drift/ sidecars.",
+)
+@click.option(
+    "--schema-index/--skip-schema-index",
+    "run_schema_index",
+    default=True,
+    show_default=True,
+    help="Run odkn schema-index to sync variables/index.md.",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit machine-readable build summary JSON.",
+)
+def build_odkn_cmd(
+    processed_dir: Path,
+    raw_manifest: Path,
+    output_dir: Path,
+    generated_at: str,
+    run_profile: bool,
+    run_schema_index: bool,
+    as_json: bool,
+) -> None:
+    """Build the deterministic ODKN v0.4 / OKF v0.3 knowledge package."""
+    try:
+        result = build_odkn_bundle(
+            processed_dir=processed_dir,
+            raw_manifest=raw_manifest,
+            output_dir=output_dir,
+            generated_at=generated_at,
+            run_schema_index=run_schema_index,
+            run_profile=run_profile,
+        )
+    except (ValueError, FileNotFoundError, RuntimeError, KeyError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "output_dir": result.output_dir.as_posix(),
+                    "generated_at": result.generated_at,
+                    "concepts_written": result.concepts_written,
+                    "files_written": result.files_written,
+                    "total_bytes": result.total_bytes,
+                    "schema_index_result": result.schema_index_result,
+                    "profile_result": result.profile_result,
+                },
+                indent=2,
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
+        return
+
+    click.echo(
+        f"Built ODKN v0.4 / OKF v0.3 bundle -> {result.output_dir} "
+        f"(concepts={result.concepts_written}, files={result.files_written}, "
+        f"bytes={result.total_bytes}, generated_at={result.generated_at})"
+    )
+
 
