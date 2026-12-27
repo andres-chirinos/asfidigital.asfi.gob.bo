@@ -59,6 +59,9 @@ export function initSearchDialog() {
       })
       .catch(() => {
         loadingPromise = null;
+        visibleItems = [];
+        activeIndex = -1;
+        resultsEl.innerHTML = '';
         statusEl.textContent = 'No se pudo cargar el índice de búsqueda.';
         return [];
       });
@@ -194,6 +197,7 @@ export function initSearchDialog() {
     }
     input.focus();
     await ensureLoaded();
+    if (!loaded) return;
     renderResults(input.value);
   }
 
@@ -216,6 +220,7 @@ export function initSearchDialog() {
   });
 
   input.addEventListener('input', () => {
+    if (!loaded) return;
     renderResults(input.value);
   });
 

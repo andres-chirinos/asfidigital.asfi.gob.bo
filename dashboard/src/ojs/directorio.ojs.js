@@ -308,9 +308,10 @@ export function mountDirectorio() {
     if (paramQ) {
       textoInput.value = paramQ;
     }
-    if (paramPaf) {
-      const id = Number(paramPaf);
-      if (Number.isFinite(id)) highlightPafId = id;
+    const trimmedPaf = (paramPaf || '').trim();
+    if (trimmedPaf) {
+      const id = /^\d+$/.test(trimmedPaf) ? Number(trimmedPaf) : NaN;
+      if (Number.isInteger(id) && id > 0) highlightPafId = id;
     }
 
     applyFilters();

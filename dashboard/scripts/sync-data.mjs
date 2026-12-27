@@ -743,7 +743,7 @@ function main() {
     searchEntries.push({
       kind: 'Conjunto',
       label: ds.tabLabel,
-      detail: `${ds.title} · ${ds.rows.toLocaleString('es-BO')} registros`,
+      detail: `${ds.title} · ${formatIntEs(ds.rows)} registros`,
       href: `datos/?tabla=${encodeURIComponent(ds.slug)}`,
       keywords: normalizeSpanish(`${ds.tabLabel} ${ds.title} descargar tabla`),
     });

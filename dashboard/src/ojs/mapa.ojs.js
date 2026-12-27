@@ -630,7 +630,7 @@ export function mountMapa() {
       ? 'No se encontraron puntos para la entidad consultada.'
       : `Mostrando ${fmtInt(filteredPoints.length)} de ${fmtInt(allPoints.length)} puntos ubicados en Bolivia`;
 
-    if (selectedPoint && !filteredPoints.includes(selectedPoint)) {
+    if (!selectedPoint || !filteredPoints.includes(selectedPoint)) {
       selectedPoint = null;
       renderDetail(null);
     }
@@ -953,19 +953,31 @@ export function mountMapa() {
 
     applyFilters({ autoFit: Boolean(deptoSel.value || entidadSel.value) });
 
-    if (paramPaf) {
-      const pafNum = Number(paramPaf);
-      const found = allPoints.find((p) => p.codigoPAF === pafNum);
+    const trimmedPaf = (paramPaf || '').trim();
+    if (trimmedPaf) {
+      const pafNum = /^\d+$/.test(trimmedPaf) ? Number(trimmedPaf) : NaN;
+      const found =
+        Number.isInteger(pafNum) && pafNum > 0
+          ? filteredPoints.find((p) => p.codigoPAF === pafNum)
+          : null;
       if (found) {
         selectedPoint = found;
         renderDetail(found);
         zoomToPoint(found, 14);
         scheduleRender();
       } else {
+        selectedPoint = null;
+        stage.dataset.selectedPaf = '';
         detailEl.innerHTML = '';
         const note = document.createElement('p');
         note.className = 'card-note';
-        note.textContent = 'Este punto no cuenta con ubicación verificada en el mapa.';
+        const existsOutsideFilters =
+          Number.isInteger(pafNum) &&
+          pafNum > 0 &&
+          allPoints.some((p) => p.codigoPAF === pafNum);
+        note.textContent = existsOutsideFilters
+          ? 'Este punto no coincide con los filtros seleccionados.'
+          : 'Este punto no cuenta con ubicación verificada en el mapa.';
         detailEl.appendChild(note);
       }
     }

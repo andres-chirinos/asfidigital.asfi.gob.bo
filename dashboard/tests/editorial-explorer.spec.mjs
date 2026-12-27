@@ -1166,6 +1166,136 @@ test.describe('Tier 3 — Interactive Features', () => {
     await page.unroute('**/data/directory.json');
     monitors.assertClean('Tier 3 datos rapid tab switch');
   });
+
+  test('Mapa and Directorio ignore whitespace-only ?paf=%20 without triggering error or highlight', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    await page.goto(`${routeUrl('/mapa/')}?paf=%20`);
+    await waitForRouteReady(page, '/mapa/');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('11807');
+    expect(await page.locator('#mapa-stage').getAttribute('data-selected-paf')).toBe('');
+    await expect(page.locator('#mapa-detail')).toContainText(
+      'Seleccione un punto en el mapa o en la lista de cercanos para ver su ficha completa.',
+    );
+    await expect(page.locator('#mapa-detail')).not.toContainText('ubicación verificada');
+
+    await page.goto(`${routeUrl('/directorio/')}?paf=%20`);
+    await waitForRouteReady(page, '/directorio/');
+    await expect(page.locator('#dir-status')).toContainText('11.814 de 11.814');
+    await expect(page.locator('#dir-table tbody tr.is-highlighted')).toHaveCount(0);
+
+    monitors.assertClean('Tier 3 whitespace paf guard');
+  });
+
+  test('Global search preserves fetch-failure notice on transient error and recovers on reopen', async ({ page }) => {
+    const pageErrors = [];
+    const externalRequests = [];
+    const failedLocalResponses = [];
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+    page.on('request', (req) => {
+      if (!ALLOWED_ORIGIN_RE.test(req.url())) externalRequests.push(req.url());
+    });
+    page.on('response', (res) => {
+      if (ALLOWED_ORIGIN_RE.test(res.url()) && res.status() >= 400) {
+        failedLocalResponses.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    let searchAttempts = 0;
+    await page.route('**/data/search-index.json', async (route) => {
+      searchAttempts += 1;
+      if (searchAttempts === 1) {
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(routeUrl('/'));
+    await waitForRouteReady(page, '/');
+
+    const dialog = page.locator('#editorial-search-dialog');
+    await page.click('[data-search-open]');
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#editorial-search-status')).toHaveText(
+      'No se pudo cargar el índice de búsqueda.',
+    );
+    await expect(page.locator('#editorial-search-results li')).toHaveCount(0);
+
+    // Typing while unloaded must NOT clobber the error notice with "0 resultados"
+    await page.fill('#editorial-search-input', 'La Paz');
+    await expect(page.locator('#editorial-search-status')).toHaveText(
+      'No se pudo cargar el índice de búsqueda.',
+    );
+    await expect(page.locator('#editorial-search-results li')).toHaveCount(0);
+
+    // Clear input, close, and reopen -> retries cleanly and loads all 417 entries
+    await page.fill('#editorial-search-input', '');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await page.click('[data-search-open]');
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#editorial-search-status')).toHaveText(
+      '417 elementos disponibles sin conexión',
+    );
+    expect(searchAttempts).toBe(2);
+    expect(await page.locator('#editorial-search-results .search-result-link').count()).toBeGreaterThan(0);
+
+    await page.unroute('**/data/search-index.json');
+    expect(pageErrors).toEqual([]);
+    expect(externalRequests).toEqual([]);
+    expect(failedLocalResponses).toEqual([]);
+  });
+
+  test('Mapa enforces selectedPoint in filteredPoints for contradictory ?entidad=&paf= params', async ({ page }) => {
+    const monitors = attachRuntimeMonitors(page);
+
+    // Contradictory unmatched entity + existing mappable PAF 1518
+    await page.goto(`${routeUrl('/mapa/')}?entidad=999999&paf=1518`);
+    await page.waitForLoadState('load');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-busy="true"]').length === 0);
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('0');
+    expect(await page.locator('#mapa-stage').getAttribute('data-selected-paf')).toBe('');
+    expect(Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'))).toBe(1);
+    await expect(page.locator('#mapa-status')).toContainText(
+      'No se encontraron puntos para la entidad consultada.',
+    );
+    await expect(page.locator('#mapa-detail')).toContainText(
+      'Este punto no coincide con los filtros seleccionados.',
+    );
+    await expect(page.locator('#mapa-detail')).not.toContainText('La Primera');
+    expect(scanForbidden(await page.evaluate(() => document.body.innerText))).toEqual([]);
+
+    // Contradictory valid entity 16 (Banco Unión) + PAF 1518 (entity 2636 La Primera)
+    await page.goto(`${routeUrl('/mapa/')}?entidad=16&paf=1518`);
+    await waitForRouteReady(page, '/mapa/');
+    expect(await page.locator('#mapa-entidad').inputValue()).toBe('16');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('997');
+    expect(await page.locator('#mapa-stage').getAttribute('data-selected-paf')).toBe('');
+    await expect(page.locator('#mapa-detail')).toContainText(
+      'Este punto no coincide con los filtros seleccionados.',
+    );
+    await expect(page.locator('#mapa-detail')).not.toContainText('La Primera');
+    expect(scanForbidden(await page.evaluate(() => document.body.innerText))).toEqual([]);
+
+    // Changing filter clears stale mismatch notice back to default prompt
+    await page.selectOption('#mapa-entidad', '');
+    await expect(page.locator('#mapa-detail')).toContainText(
+      'Seleccione un punto en el mapa o en la lista de cercanos para ver su ficha completa.',
+    );
+
+    // Legitimate matching filter + PAF 11727 (Banco Unión) selects and zooms cleanly
+    await page.goto(`${routeUrl('/mapa/')}?entidad=16&paf=11727`);
+    await waitForRouteReady(page, '/mapa/');
+    expect(await page.locator('#mapa-entidad').inputValue()).toBe('16');
+    expect(await page.locator('#mapa-stage').getAttribute('data-visible-count')).toBe('997');
+    expect(await page.locator('#mapa-stage').getAttribute('data-selected-paf')).toBe('11727');
+    expect(Number(await page.locator('#mapa-stage').getAttribute('data-zoom-k'))).toBe(14);
+    await expect(page.locator('#mapa-detail')).toContainText('Banco Unión');
+
+    monitors.assertClean('Tier 3 mapa paf filter invariant');
+  });
 });
 
 // ============================================================================
