@@ -157,3 +157,50 @@ Bloque listo para incorporar en `andres-chirinos/datos-bo` (`bundles.yaml`, secc
         uri: https://github.com/andres-chirinos/asfidigital.asfi.gob.bo
     notes: Catálogo ODKN v0.4 / OKF v0.3 de entidades financieras supervisadas y puntos de atención financiera (PAF) de Bolivia extraído de asfidigital.asfi.gob.bo, con contratos Frictionless/ODCS/OpenAPI 3.1, crosswalk oficial ASFI ↔ INE-DPA y cómputos DuckDB.
 ```
+
+---
+
+## Explorador Editorial Web (`dashboard/`)
+
+Explorador web estático construido con **Astro 5 + Observable JS** siguiendo la estética editorial cívica (`portales.mp.gob.bo`: papel cálido `#FAFAF8`, tarjetas planas `#FFFFFF`, bordes 1px `#E4E2DC`, tipografías `Source Serif 4` e `Inter` autoalojadas con `@fontsource`, **100% offline-first** sin CDNs ni servidores de teselas externos y separación estricta entre la interfaz pública y los metadatos técnicos del paquete `knowledge/`).
+
+### Secciones públicas (5 rutas con títulos de 1 sola palabra)
+
+1. **`/` (`Resumen`)**: indicadores nacionales (`11.814` puntos, `344` entidades, `9` departamentos, `3.961` cajeros), mapa coroplético departamental de Bolivia sin conexión, distribución por grupo operativo y principales entidades.
+2. **`/mapa/` (`Mapa`)**: mapa vectorial interactivo en Canvas HiDPI (`d3.zoom` + `d3.quadtree`, `11.807` puntos ubicados en Bolivia), filtros en cascada, ficha de detalle y buscador de los 5 puntos más cercanos por geolocalización o coordenadas manuales (`Haversine`).
+3. **`/entidades/` (`Entidades`)**: ranking, gráficos y tabla ordenable de las `344` entidades financieras supervisadas y sus `18` tipos institucionales con enlace directo al directorio.
+4. **`/directorio/` (`Directorio`)**: buscador y tabla paginada/ordenable de los `11.814` puntos de atención con dirección, teléfono, horarios en español limpio y enlace directo al mapa.
+5. **`/datos/` (`Datos`)**: catálogo temático (`Puntos`, `Entidades`, `Tipos`) con vista previa en español y descargas locales en CSV, Parquet y GeoJSON.
+
+### Desarrollo local y verificación con Playwright
+
+El script `dashboard/scripts/sync-data.mjs` lee `data/processed/` y `knowledge/` de manera estrictamente de solo lectura y genera los archivos derivados en `dashboard/public/data/` (ignorado por Git):
+
+```bash
+cd dashboard
+npm ci --no-audit --no-fund
+npm run sync            # sincroniza solo lectura desde data/processed/ y knowledge/
+npm run dev             # servidor local de desarrollo (http://localhost:4321/asfidigital.asfi.gob.bo/)
+BASE_PATH=/ npm run build
+npm run preview         # vista previa estática local
+npm run test:e2e        # suite Playwright de 4 niveles en Chromium headless (1440x900 y 390x844)
+BASE_PATH=/asfidigital.asfi.gob.bo/ npm run test:e2e  # verificación con subruta de GitHub Pages
+```
+
+### Atribución de geometría departamental de Bolivia
+
+La capa vectorial `dashboard/src/data/bolivia-departamentos.json` (`9` departamentos, `2.238` vértices) corresponde a límites departamentales simplificados de Bolivia derivados de cartografía oficial pública (`GeoBolivia` / `INE`, compilada en `andres-chirinos/obscd` y `andres-chirinos/geodatos`), embebida localmente para operar 100% sin conexión ni servidores de teselas externos.
+
+### Despliegue en GitHub Pages (Migración de `legacy gh-pages` a GitHub Actions)
+
+El flujo `.github/workflows/deploy-pages.yml` compila `dashboard/` (con `SITE_URL` y `BASE_PATH` dinámicos desde `actions/configure-pages@v5`), copia `knowledge/` en `dashboard/dist/knowledge/` junto con `.nojekyll` y publica ambos artefactos en GitHub Pages:
+
+- **Explorador web público:** `https://www.andreschirinos.com/asfidigital.asfi.gob.bo/`
+- **Paquete ODKN canónico:** `https://www.andreschirinos.com/asfidigital.asfi.gob.bo/knowledge/`
+
+**Pasos posteriores a la fusión de los PRs (sin auto-merge):**
+
+1. Revisar y fusionar el PR 1 (`feat/odkn-package` → `main`) y a continuación el PR 2 (`feat/editorial-dashboard` → `main`).
+2. En el repositorio de GitHub, ir a **Settings → Pages → Build and deployment → Source** y cambiar el origen de **Deploy from a branch (`gh-pages`)** (`legacy`) a **GitHub Actions**.
+3. Ejecutar el workflow **`Deploy ASFI Digital Editorial Explorer to GitHub Pages`** (manualmente vía `workflow_dispatch` o mediante push a `main`) y comprobar que tanto `/` como `/knowledge/index.md` respondan con HTTP 200.
+
