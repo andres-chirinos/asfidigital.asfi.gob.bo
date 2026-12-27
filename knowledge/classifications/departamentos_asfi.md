@@ -55,7 +55,7 @@ x-odkn:
     format: csv
     byte_size: 1130
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:relatedMatch
     ref: ine-dpa:departamentos

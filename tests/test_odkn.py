@@ -504,7 +504,7 @@ def test_duckdb_computation_3_auditoria_calidad_geoespacial() -> None:
     rows = _run_duckdb_in_dir(
         KNOWLEDGE_DIR,
         sql,
-        {"fecha_corte": "2026-04-04", "codigo_ine_filtro": "ALL"},
+        {"fecha_corte": "2026-04-04", "codigo_territorial_filtro": "ALL"},
     )
     assert len(rows) == 9
     assert sum(r["total_paf"] for r in rows) == 11_814
@@ -517,7 +517,7 @@ def test_duckdb_computation_3_auditoria_calidad_geoespacial() -> None:
     potosi = _run_duckdb_in_dir(
         KNOWLEDGE_DIR,
         sql,
-        {"fecha_corte": "2026-04-04", "codigo_ine_filtro": "05"},
+        {"fecha_corte": "2026-04-04", "codigo_territorial_filtro": "05"},
     )
     assert len(potosi) == 1
     assert potosi[0]["departamento"] == "Potosí"
@@ -556,7 +556,7 @@ def test_duckdb_computations_preserve_synthetic_1_to_0_and_unmapped_codes(tmp_pa
     assert by_code_1["UNMAPPED"] == 1
 
     sql_3 = _extract_computation_sql(bundle_copy / "computations" / "auditoria_calidad_geoespacial.md")
-    rows_3 = _run_duckdb_in_dir(bundle_copy, sql_3, {"fecha_corte": "2026-04-04", "codigo_ine_filtro": "ALL"})
+    rows_3 = _run_duckdb_in_dir(bundle_copy, sql_3, {"fecha_corte": "2026-04-04", "codigo_territorial_filtro": "ALL"})
     assert sum(r["total_paf"] for r in rows_3) == 11_816
     by_code_3 = {r["codigo_ine"]: r["total_paf"] for r in rows_3}
     assert by_code_3["UNMAPPED_1_0"] == 1
@@ -1015,4 +1015,81 @@ def test_build_odkn_accepts_rfc3339_lowercase_z_and_canonicalizes(tmp_path: Path
     assert okf_proc.returncode == 0, okf_proc.stdout
     odkn_proc = _odkn_cmd("validate", "--check-crosswalk", "--strict", "--json", str(out_dir))
     assert odkn_proc.returncode == 0 and json.loads(odkn_proc.stdout) == []
+
+
+def test_all_concept_relation_predicates_canonical_vocabulary() -> None:
+    """Every x-odkn.relations[].predicate must use canonical SKOS/DCT/DCAT predicates."""
+    canonical_predicates = frozenset(
+        {
+            "skos:broader",
+            "skos:narrower",
+            "skos:related",
+            "skos:exactMatch",
+            "skos:closeMatch",
+            "skos:broadMatch",
+            "skos:narrowMatch",
+            "skos:relatedMatch",
+            "dct:isPartOf",
+            "dct:hasPart",
+            "dct:conformsTo",
+            "dcat:servesDataset",
+        }
+    )
+    checked_relations = 0
+    for md_path in sorted(KNOWLEDGE_DIR.rglob("*.md")):
+        if md_path.name in ("index.md", "log.md"):
+            continue
+        fm, _ = _parse_frontmatter(md_path)
+        assert isinstance(fm, dict), f"Missing frontmatter in {md_path}"
+        relations = (fm.get("x-odkn") or {}).get("relations") or []
+        for rel in relations:
+            pred = rel.get("predicate")
+            assert pred in canonical_predicates, (
+                f"{md_path}: non-canonical relation predicate {pred!r}"
+            )
+            checked_relations += 1
+    assert checked_relations > 0
+
+
+def test_all_computations_execute_with_frontmatter_defaults_only() -> None:
+    """All 3 Attested Computation SQL queries must execute using only frontmatter defaults."""
+    comp_dir = KNOWLEDGE_DIR / "computations"
+    comp_files = sorted(
+        p for p in comp_dir.glob("*.md") if p.name not in ("index.md", "log.md")
+    )
+    assert len(comp_files) == 3
+
+    results_by_name: dict[str, list[dict]] = {}
+    for md_path in comp_files:
+        fm, _ = _parse_frontmatter(md_path)
+        assert isinstance(fm, dict) and fm.get("type") == "Attested Computation"
+        params_spec = fm.get("parameters") or []
+        assert len(params_spec) >= 1
+        default_params: dict[str, object] = {}
+        for p in params_spec:
+            assert "default" in p and p["default"] is not None, (
+                f"{md_path.name}: parameter {p.get('name')!r} missing default"
+            )
+            default_params[p["name"]] = p["default"]
+
+        sql = _extract_computation_sql(md_path)
+        rows = _run_duckdb_in_dir(KNOWLEDGE_DIR, sql, default_params)
+        assert len(rows) > 0, f"{md_path.name} returned 0 rows with defaults"
+        results_by_name[md_path.stem] = rows
+
+    cov_rows = results_by_name["cobertura_paf_por_departamento_ine"]
+    assert len(cov_rows) == 9
+    assert sum(r["total_paf"] for r in cov_rows) == 11_814
+
+    conc_rows = results_by_name["concentracion_entidades_por_tipo"]
+    assert len(conc_rows) == 18
+    assert sum(r["entidades_registradas"] for r in conc_rows) == 344
+    assert sum(r["total_paf"] for r in conc_rows) == 11_814
+
+    aud_rows = results_by_name["auditoria_calidad_geoespacial"]
+    assert len(aud_rows) == 9
+    assert sum(r["total_paf"] for r in aud_rows) == 11_814
+    assert sum(r["signo_reparado"] for r in aud_rows) == 33
+    assert sum(r["fuera_bolivia_cuarentena"] for r in aud_rows) == 7
+
 

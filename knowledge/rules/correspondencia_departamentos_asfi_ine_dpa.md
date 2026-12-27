@@ -25,7 +25,7 @@ sources:
   title: datos-bo/ine-dpa — Departamentos de Bolivia
 x-odkn:
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /crosswalks/departamentos_asfi_to_ine_dpa.md

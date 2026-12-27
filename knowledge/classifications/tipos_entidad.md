@@ -48,7 +48,7 @@ x-odkn:
   - relation: prov:wasDerivedFrom
     path: /datasets/entidades_mercado.md
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /variables/tipo_entidad_codigo.md

@@ -18,11 +18,13 @@ parameters:
 - name: fecha_corte
   type: date
   required: true
+  default: '2026-04-04'
   description: Fecha de corte ISO (YYYY-MM-DD) para evaluar la vigencia [valid_from, valid_to) del crosswalk
     ASFI a INE-DPA.
 - name: cgrupo_filtro
   type: string
   required: true
+  default: ALL
   description: Código de grupo funcional PAF (AF, AM, CA, OC, OE, SU, VC) o 'ALL' para incluir todos los
     grupos.
 sources:
@@ -39,7 +41,7 @@ x-odkn:
   - relation: prov:used
     path: /crosswalks/departamentos_asfi_to_ine_dpa.md
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /rules/correspondencia_departamentos_asfi_ine_dpa.md

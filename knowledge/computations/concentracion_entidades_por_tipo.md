@@ -18,6 +18,7 @@ parameters:
 - name: solo_vigentes
   type: boolean
   required: true
+  default: true
   description: Si es true, filtra únicamente tipos de entidad con tipo_entidad_vigente = 'true'.
 sources:
 - id: ds-ent
@@ -38,7 +39,7 @@ x-odkn:
   - relation: prov:used
     path: /classifications/tipos_entidad.md
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /variables/tipo_entidad_codigo.md

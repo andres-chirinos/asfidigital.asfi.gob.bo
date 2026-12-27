@@ -25,7 +25,7 @@ sources:
   title: Variable coordenada_fuera_bolivia
 x-odkn:
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /datasets/puntos_atencion.md

@@ -70,7 +70,7 @@ x-odkn:
     ref: ine-dpa:departamentos
   - predicate: skos:related
     path: /rules/correspondencia_departamentos_asfi_ine_dpa.md
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
 ---
 

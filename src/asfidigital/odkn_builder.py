@@ -1447,7 +1447,7 @@ def _build_datasets_and_service(
                 {"relation": "prov:wasGeneratedBy", "ref": REPO_URL},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/classifications/departamentos_asfi.md"},
                 {"predicate": "skos:related", "path": "/classifications/grupos_paf.md"},
                 {"predicate": "skos:related", "path": "/classifications/tipos_paf.md"},
@@ -1568,7 +1568,7 @@ El esquema completo de columnas, tipos de datos, obligatoriedad y claves foráne
                 {"relation": "prov:wasGeneratedBy", "ref": REPO_URL},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/classifications/tipos_entidad.md"},
                 {"predicate": "skos:related", "path": "/datasets/puntos_atencion.md"},
                 {"predicate": "skos:related", "path": "/rules/normalizacion_codigos_y_departamentos.md"},
@@ -1683,7 +1683,7 @@ La definición completa de atributos y restricciones reside en [el esquema tabul
                 {"relation": "prov:wasGeneratedBy", "ref": REPO_URL},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/classifications/grupos_paf.md"},
                 {"predicate": "skos:related", "path": "/classifications/tipos_paf.md"},
                 {"predicate": "skos:related", "path": "/datasets/puntos_atencion.md"},
@@ -1757,7 +1757,7 @@ El esquema técnico reside en [tipos_punto_atencion.schema.json](tipos_punto_ate
                 }
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/datasets/puntos_atencion.md"},
                 {"predicate": "skos:related", "path": "/rules/deduplicacion_codigo_paf.md"},
             ],
@@ -1855,7 +1855,7 @@ def _build_classifications_and_crosswalk(
                 }
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:relatedMatch", "ref": "ine-dpa:departamentos"},
                 {"predicate": "skos:related", "path": "/crosswalks/departamentos_asfi_to_ine_dpa.md"},
             ],
@@ -1940,7 +1940,7 @@ A diferencia de la definición heredada anterior del repositorio (donde Chuquisa
                 {"relation": "prov:wasDerivedFrom", "path": "/datasets/entidades_mercado.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/variables/tipo_entidad_codigo.md"},
             ],
         },
@@ -2033,7 +2033,7 @@ Catálogo tabular externo ([tipos_entidad.csv](tipos_entidad.csv)) con `{_fmt_in
                 {"relation": "prov:wasDerivedFrom", "path": "/datasets/tipos_punto_atencion.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:narrower", "path": "/classifications/tipos_paf.md"},
                 {"predicate": "skos:related", "path": "/variables/cgrupo.md"},
             ],
@@ -2114,7 +2114,7 @@ Nivel jerárquico superior ([grupos_paf.csv](grupos_paf.csv)) que agrupa a los p
                 {"relation": "prov:wasDerivedFrom", "path": "/datasets/tipos_punto_atencion.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:broader", "path": "/classifications/grupos_paf.md"},
                 {"predicate": "skos:related", "path": "/variables/ctipo_sucursal.md"},
             ],
@@ -2211,7 +2211,7 @@ Nivel jerárquico detallado ([tipos_paf.csv](tipos_paf.csv)) con `{_fmt_int(m.ti
             "relations": [
                 {"predicate": "skos:exactMatch", "ref": "ine-dpa:departamentos"},
                 {"predicate": "skos:related", "path": CROSSWALK_RULE_REF},
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
             ],
         },
     }
@@ -2265,7 +2265,7 @@ def _build_variables(out_dir: Path, *, generated_at: str, metrics: BundleMetrics
                 {"predicate": "skos:exactMatch", "path": "/classifications/departamentos_asfi.md"},
                 {"predicate": "skos:closeMatch", "ref": "ine-dpa:departamentos"},
                 {"predicate": "skos:related", "path": "/crosswalks/departamentos_asfi_to_ine_dpa.md"},
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
             ],
             "body": """# Variable: `cod_departamento`
 
@@ -2415,7 +2415,7 @@ Se obtiene al descomponer el campo compuesto `tipoEntidad` del archivo crudo med
                 {"id": "regla-geo", "resource": "/rules/reconciliacion_coordenadas_bolivia.md", "title": "Regla de reconciliación de coordenadas en Bolivia"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/rules/reconciliacion_coordenadas_bolivia.md"},
                 {"predicate": "skos:related", "path": "/variables/coordenada_reparada.md"},
             ],
@@ -2440,7 +2440,7 @@ Coordenada de latitud en grados decimales WGS84 declarada en [puntos_atencion.sc
                 {"id": "regla-geo", "resource": "/rules/reconciliacion_coordenadas_bolivia.md", "title": "Regla de reconciliación de coordenadas en Bolivia"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/rules/reconciliacion_coordenadas_bolivia.md"},
                 {"predicate": "skos:related", "path": "/variables/coordenada_reparada.md"},
             ],
@@ -2584,7 +2584,7 @@ Para cada grupo de filas que comparten el mismo `codigoPAF`, se conserva exactam
                 {"id": "var-out", "resource": "/variables/coordenada_fuera_bolivia.md", "title": "Variable coordenada_fuera_bolivia"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/datasets/puntos_atencion.md"},
                 {"predicate": "skos:related", "path": "/variables/latitud.md"},
                 {"predicate": "skos:related", "path": "/variables/longitud.md"},
@@ -2640,7 +2640,7 @@ Esta regla estandariza los atributos textuales y codificados de [puntos_atencion
                 {"id": "ine-dpa", "resource": INE_DPA_DEPARTAMENTOS_URI, "title": "datos-bo/ine-dpa — Departamentos de Bolivia"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/crosswalks/departamentos_asfi_to_ine_dpa.md"},
                 {"predicate": "skos:related", "path": "/classifications/departamentos_asfi.md"},
                 {"predicate": "skos:related", "path": "/variables/cod_departamento.md"},
@@ -2702,12 +2702,14 @@ def _build_computations(out_dir: Path, *, generated_at: str, metrics: BundleMetr
                     "name": "fecha_corte",
                     "type": "date",
                     "required": True,
+                    "default": m.snapshot_date,
                     "description": "Fecha de corte ISO (YYYY-MM-DD) para evaluar la vigencia [valid_from, valid_to) del crosswalk ASFI a INE-DPA.",
                 },
                 {
                     "name": "cgrupo_filtro",
                     "type": "string",
                     "required": True,
+                    "default": "ALL",
                     "description": "Código de grupo funcional PAF (AF, AM, CA, OC, OE, SU, VC) o 'ALL' para incluir todos los grupos.",
                 },
             ],
@@ -2720,7 +2722,7 @@ def _build_computations(out_dir: Path, *, generated_at: str, metrics: BundleMetr
                 {"relation": "prov:used", "path": "/crosswalks/departamentos_asfi_to_ine_dpa.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/rules/correspondencia_departamentos_asfi_ine_dpa.md"},
             ],
             "intro": f"""# Cobertura de Puntos de Atención Financiera por Departamento (INE-DPA)
@@ -2780,6 +2782,7 @@ ORDER BY total_paf DESC, codigo_ine ASC;""",
                     "name": "solo_vigentes",
                     "type": "boolean",
                     "required": True,
+                    "default": True,
                     "description": "Si es true, filtra únicamente tipos de entidad con tipo_entidad_vigente = 'true'.",
                 },
             ],
@@ -2794,7 +2797,7 @@ ORDER BY total_paf DESC, codigo_ine ASC;""",
                 {"relation": "prov:used", "path": "/classifications/tipos_entidad.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/variables/tipo_entidad_codigo.md"},
             ],
             "intro": f"""# Concentración de Entidades y Puntos de Atención por Tipo de Entidad
@@ -2854,12 +2857,14 @@ ORDER BY total_paf DESC, entidades_registradas DESC, CAST(centidad_tipo AS INTEG
                     "name": "fecha_corte",
                     "type": "date",
                     "required": True,
+                    "default": m.snapshot_date,
                     "description": "Fecha de corte ISO (YYYY-MM-DD) para resolver el crosswalk vigente ASFI a INE-DPA.",
                 },
                 {
-                    "name": "codigo_ine_filtro",
+                    "name": "codigo_territorial_filtro",
                     "type": "string",
                     "required": True,
+                    "default": "ALL",
                     "description": "Código departamental INE-DPA ('01'..'09') o 'ALL' para los 9 departamentos.",
                 },
             ],
@@ -2873,7 +2878,7 @@ ORDER BY total_paf DESC, entidades_registradas DESC, CAST(centidad_tipo AS INTEG
                 {"relation": "prov:used", "path": "/crosswalks/departamentos_asfi_to_ine_dpa.md"},
             ],
             "relations": [
-                {"predicate": "dct:spatial", "ref": "wd:Q750"},
+                {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/rules/reconciliacion_coordenadas_bolivia.md"},
                 {"predicate": "skos:related", "path": "/rules/normalizacion_codigos_y_departamentos.md"},
             ],
@@ -2885,7 +2890,7 @@ Cuantifica de manera reproducible las banderas de reconciliación definidas en l
 
 - Trata de forma segura celdas vacías como `NULL` en DuckDB mediante `NULLIF(TRIM(COALESCE(..., '')), '') IS NULL`.
 - Preserva explícitamente correspondencias `1:0` (`UNMAPPED_1_0`) o no mapeadas (`UNMAPPED`) mediante `LEFT JOIN`.
-- Con `$fecha_corte = '{m.snapshot_date}'` y `$codigo_ine_filtro = 'ALL'`, verifica `{_fmt_int(m.native_valid_count)}` nativas válidas, `{_fmt_int(m.repaired_count)}` signos reparados, `{_fmt_int(m.quarantined_count)}` en cuarentena, `{_fmt_int(m.potosi_norm_count)}` normalizaciones de Potosí y `{_fmt_int(m.missing_phone_count)}` registros sin teléfono.
+- Con `$fecha_corte = '{m.snapshot_date}'` y `$codigo_territorial_filtro = 'ALL'`, verifica `{_fmt_int(m.native_valid_count)}` nativas válidas, `{_fmt_int(m.repaired_count)}` signos reparados, `{_fmt_int(m.quarantined_count)}` en cuarentena, `{_fmt_int(m.potosi_norm_count)}` normalizaciones de Potosí y `{_fmt_int(m.missing_phone_count)}` registros sin teléfono.
 """,
             "sql": """WITH cw_vigente AS (
   SELECT
@@ -2917,7 +2922,7 @@ SELECT
 FROM read_csv('datasets/puntos_atencion.csv', header=true, all_varchar=true) AS p
 LEFT JOIN cw_vigente AS c
   ON p.cod_departamento = c.source_code
-WHERE ($codigo_ine_filtro = 'ALL' OR COALESCE(NULLIF(TRIM(c.target_code), ''), CASE WHEN c.cardinality = '1:0' THEN 'UNMAPPED_1_0' ELSE 'UNMAPPED' END) = $codigo_ine_filtro)
+WHERE ($codigo_territorial_filtro = 'ALL' OR COALESCE(NULLIF(TRIM(c.target_code), ''), CASE WHEN c.cardinality = '1:0' THEN 'UNMAPPED_1_0' ELSE 'UNMAPPED' END) = $codigo_territorial_filtro)
 GROUP BY 1, 2, 3
 ORDER BY codigo_ine ASC;""",
         },

@@ -36,7 +36,7 @@ x-odkn:
     standard: openapi/3.1.0
     format: yaml
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /datasets/puntos_atencion.md

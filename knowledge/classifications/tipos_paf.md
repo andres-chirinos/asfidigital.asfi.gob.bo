@@ -48,7 +48,7 @@ x-odkn:
   - relation: prov:wasDerivedFrom
     path: /datasets/tipos_punto_atencion.md
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:broader
     path: /classifications/grupos_paf.md

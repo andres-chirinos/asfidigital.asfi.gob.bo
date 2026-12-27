@@ -18,10 +18,12 @@ parameters:
 - name: fecha_corte
   type: date
   required: true
+  default: '2026-04-04'
   description: Fecha de corte ISO (YYYY-MM-DD) para resolver el crosswalk vigente ASFI a INE-DPA.
-- name: codigo_ine_filtro
+- name: codigo_territorial_filtro
   type: string
   required: true
+  default: ALL
   description: Código departamental INE-DPA ('01'..'09') o 'ALL' para los 9 departamentos.
 sources:
 - id: ds-paf
@@ -40,7 +42,7 @@ x-odkn:
   - relation: prov:used
     path: /crosswalks/departamentos_asfi_to_ine_dpa.md
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /rules/reconciliacion_coordenadas_bolivia.md
@@ -56,7 +58,7 @@ Cuantifica de manera reproducible las banderas de reconciliación definidas en l
 
 - Trata de forma segura celdas vacías como `NULL` en DuckDB mediante `NULLIF(TRIM(COALESCE(..., '')), '') IS NULL`.
 - Preserva explícitamente correspondencias `1:0` (`UNMAPPED_1_0`) o no mapeadas (`UNMAPPED`) mediante `LEFT JOIN`.
-- Con `$fecha_corte = '2026-04-04'` y `$codigo_ine_filtro = 'ALL'`, verifica `11,774` nativas válidas, `33` signos reparados, `7` en cuarentena, `602` normalizaciones de Potosí y `5,771` registros sin teléfono.
+- Con `$fecha_corte = '2026-04-04'` y `$codigo_territorial_filtro = 'ALL'`, verifica `11,774` nativas válidas, `33` signos reparados, `7` en cuarentena, `602` normalizaciones de Potosí y `5,771` registros sin teléfono.
 
 # Computation
 
@@ -91,7 +93,7 @@ SELECT
 FROM read_csv('datasets/puntos_atencion.csv', header=true, all_varchar=true) AS p
 LEFT JOIN cw_vigente AS c
   ON p.cod_departamento = c.source_code
-WHERE ($codigo_ine_filtro = 'ALL' OR COALESCE(NULLIF(TRIM(c.target_code), ''), CASE WHEN c.cardinality = '1:0' THEN 'UNMAPPED_1_0' ELSE 'UNMAPPED' END) = $codigo_ine_filtro)
+WHERE ($codigo_territorial_filtro = 'ALL' OR COALESCE(NULLIF(TRIM(c.target_code), ''), CASE WHEN c.cardinality = '1:0' THEN 'UNMAPPED_1_0' ELSE 'UNMAPPED' END) = $codigo_territorial_filtro)
 GROUP BY 1, 2, 3
 ORDER BY codigo_ine ASC;
 ```

@@ -22,7 +22,7 @@ sources:
   title: Regla de reconciliación de coordenadas en Bolivia
 x-odkn:
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /rules/reconciliacion_coordenadas_bolivia.md

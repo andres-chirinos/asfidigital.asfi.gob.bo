@@ -82,7 +82,7 @@ x-odkn:
   - relation: prov:wasGeneratedBy
     ref: https://github.com/andres-chirinos/asfidigital.asfi.gob.bo
   relations:
-  - predicate: dct:spatial
+  - predicate: skos:related
     ref: wd:Q750
   - predicate: skos:related
     path: /classifications/departamentos_asfi.md
