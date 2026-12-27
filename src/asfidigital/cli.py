@@ -22,6 +22,7 @@ from asfidigital.extract import (
     verify_raw_manifest,
     write_raw_manifest,
 )
+from asfidigital.transform import run_transform
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -308,3 +309,46 @@ def manifest_raw_cmd(raw_dir: Path, manifest: Path | None) -> None:
     except FileNotFoundError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Wrote raw manifest to {written}")
+
+
+@main.command("transform")
+@click.option(
+    "--raw-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/raw"),
+    show_default=True,
+    help="Directory containing raw ASFI CSV snapshots and manifest.json.",
+)
+@click.option(
+    "--processed-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/processed"),
+    show_default=True,
+    help="Output directory for reconciled CSV, Parquet, GeoJSON, and report.",
+)
+@click.option(
+    "--verify-raw/--no-verify-raw",
+    default=True,
+    show_default=True,
+    help="Verify data/raw/manifest.json SHA-256 checksums before transforming.",
+)
+def transform_cmd(raw_dir: Path, processed_dir: Path, verify_raw: bool) -> None:
+    """Reconcile data/raw/ into clean CSV, Parquet, compact GeoJSON, and audit report."""
+    try:
+        result = run_transform(
+            raw_dir=raw_dir,
+            processed_dir=processed_dir,
+            verify_raw=verify_raw,
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    dedup = result.report["deduplication"]
+    coords = result.report["coordinates"]
+    click.echo(
+        f"Reconciled {dedup['raw_rows']} -> {dedup['kept_rows']} PAFs "
+        f"(dropped={dedup['dropped_rows']}, repaired={coords['repaired_rows']}, "
+        f"quarantined={coords['quarantined_rows']}, mappable={coords['mappable_bolivia_rows']}) "
+        f"-> {result.processed_dir} (report: {result.report_path})"
+    )
+
