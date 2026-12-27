@@ -1,8 +1,9 @@
 ---
 type: API Endpoint
 title: API Pública de Búsqueda de Puntos de Atención (ASFI Digital)
-description: Servicio REST de solo lectura de ASFI Digital Bolivia que expone el catálogo de puntos de
-  atención financiera por departamento, entidad y grupo.
+description: Servicio REST de solo lectura de ASFI Digital Bolivia que expone los catálogos de entidades
+  financieras supervisadas, tipos de punto de atención y búsqueda de puntos de atención financiera por
+  departamento, entidad y grupo.
 tags:
 - TLP:CLEAR
 - asfi
@@ -32,7 +33,7 @@ x-odkn:
     - -9.67
   contracts:
   - path: /services/asfidigital_api.openapi.yaml
-    sha256: 4f06db7fbce3cf7366b479224cbdcbe7f631d8e1e577e12084b341a085303414
+    sha256: ccd9d6fca4c10dc7be246c5c3fbdc2b40361ada067c6198fbee110e1c337ee2b
     standard: openapi/3.1.0
     format: yaml
   relations:
@@ -40,6 +41,10 @@ x-odkn:
     ref: wd:Q750
   - predicate: skos:related
     path: /datasets/puntos_atencion.md
+  - predicate: skos:related
+    path: /datasets/entidades_mercado.md
+  - predicate: skos:related
+    path: /datasets/tipos_punto_atencion.md
   - predicate: skos:related
     path: /rules/deduplicacion_codigo_paf.md
 ---
@@ -50,11 +55,14 @@ Servicio HTTP REST de solo lectura operado por la Autoridad de Supervisión del 
 
 ## Operación y Seguridad
 
-- **Operación principal:** `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}` sobre `https://asfidigitalapi.asfi.gob.bo`.
+- **Endpoints expuestos** sobre `https://asfidigitalapi.asfi.gob.bo`:
+  - `GET /api/v1/entidadesMercado` — catálogo de [entidades financieras supervisadas](../datasets/entidades_mercado.md).
+  - `GET /api/v1/puntosAtencion/tipos` — catálogo de [grupos y subtipos de punto de atención](../datasets/tipos_punto_atencion.md).
+  - `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}` — búsqueda de [puntos de atención financiera](../datasets/puntos_atencion.md).
 - **Autenticación:** cabecera HTTP `apikey` provista en tiempo de ejecución mediante la variable de entorno `ASFI_API_KEY` (nunca embebida en el repositorio ni en contratos).
 - **Política de extracción cortés:** el cliente reproducible ejecuta consultas secuenciales (`concurrency=1`) con espera de `0.35s` entre peticiones, caché local de respuestas JSON y reintentos con retroceso exponencial respetando `Retry-After`.
-- **Comportamiento conocido de respuesta:** el endpoint puede devolver un arreglo JSON directo o un objeto envolvente `{ "content": [...] }`, y ocasionalmente incluye registros cuyo `codigoEntidad` o `cgrupo` difiere de los parámetros de ruta consultados. Este comportamiento se documenta y resuelve determinísticamente mediante la regla de [deduplicación por clave compuesta](../rules/deduplicacion_codigo_paf.md).
+- **Comportamiento conocido de respuesta:** los endpoints pueden devolver un arreglo JSON directo o un objeto envolvente `{ "content": [...] }`, y el endpoint de búsqueda ocasionalmente incluye registros cuyo `codigoEntidad` o `cgrupo` difiere de los parámetros de ruta consultados. Este comportamiento se documenta y resuelve determinísticamente mediante la regla de [deduplicación por clave compuesta](../rules/deduplicacion_codigo_paf.md).
 
 ## Contrato OpenAPI 3.1.0
 
-Los parámetros de ruta, códigos de respuesta y esquemas nativos de los 17 campos devueltos por el servicio se encuentran especificados en [asfidigital_api.openapi.yaml](asfidigital_api.openapi.yaml)[^openapi-spec].
+Las tres operaciones `GET`, parámetros de ruta, códigos de respuesta y esquemas locales (`TipoEntidadAPIObject`, `EntidadMercadoAPIItem`, `TipoPuntoAtencionAPIItem` y `PuntoAtencionAPIItem`) se encuentran especificados en [asfidigital_api.openapi.yaml](asfidigital_api.openapi.yaml)[^openapi-spec].

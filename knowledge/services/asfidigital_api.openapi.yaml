@@ -3,7 +3,8 @@ info:
   title: ASFI Digital Bolivia — API de Búsqueda de Puntos de Atención Financiera
   version: 1.0.0
   description: Contrato OpenAPI 3.1.0 del servicio público REST de ASFI Digital Bolivia para la consulta
-    de Puntos de Atención Financiera (PAF) por departamento, entidad financiera supervisada y grupo funcional.
+    de entidades financieras supervisadas, catálogo de grupos y subtipos de Puntos de Atención Financiera
+    (PAF), y búsqueda de PAF por departamento, entidad y grupo funcional.
   license:
     name: CC-BY-4.0
     identifier: CC-BY-4.0
@@ -13,6 +14,76 @@ servers:
 security:
 - AsfiApiKey: []
 paths:
+  /api/v1/entidadesMercado:
+    get:
+      operationId: listarEntidadesMercado
+      summary: Listar entidades financieras supervisadas del mercado boliviano
+      description: Retorna el catálogo completo de entidades financieras supervisadas registradas por
+        ASFI junto con su objeto de tipología (tipoEntidad). Requiere cabecera apikey.
+      responses:
+        '200':
+          description: Lista de entidades financieras o sobre JSON con propiedad content.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: array
+                  items:
+                    $ref: '#/components/schemas/EntidadMercadoAPIItem'
+                - $ref: '#/components/schemas/EntidadesMercadoEnvelope'
+        '204':
+          description: Sin resultados para la consulta solicitada.
+        '401':
+          description: Cabecera apikey ausente o inválida.
+        '403':
+          description: Acceso denegado por política del gateway ASFI.
+        '404':
+          description: Recurso o combinación sin registros disponibles.
+        '429':
+          description: Límite de tasa excedido; respetar cabecera Retry-After.
+        '500':
+          description: Error interno transitorio del servidor ASFI.
+        '502':
+          description: Error de pasarela transitorio (Bad Gateway).
+        '503':
+          description: Servicio temporalmente no disponible.
+        '504':
+          description: Tiempo de espera agotado en pasarela.
+  /api/v1/puntosAtencion/tipos:
+    get:
+      operationId: listarTiposPuntoAtencion
+      summary: Listar catálogo de grupos y subtipos de Puntos de Atención Financiera
+      description: Retorna el catálogo oficial de grupos funcionales (cgrupo) y subtipos de punto de atención
+        financiera (ccodigo) publicados por ASFI. Requiere cabecera apikey.
+      responses:
+        '200':
+          description: Lista de tipos de punto de atención o sobre JSON con propiedad content.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: array
+                  items:
+                    $ref: '#/components/schemas/TipoPuntoAtencionAPIItem'
+                - $ref: '#/components/schemas/TiposPuntoAtencionEnvelope'
+        '204':
+          description: Sin resultados para la consulta solicitada.
+        '401':
+          description: Cabecera apikey ausente o inválida.
+        '403':
+          description: Acceso denegado por política del gateway ASFI.
+        '404':
+          description: Recurso o combinación sin registros disponibles.
+        '429':
+          description: Límite de tasa excedido; respetar cabecera Retry-After.
+        '500':
+          description: Error interno transitorio del servidor ASFI.
+        '502':
+          description: Error de pasarela transitorio (Bad Gateway).
+        '503':
+          description: Servicio temporalmente no disponible.
+        '504':
+          description: Tiempo de espera agotado en pasarela.
   /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}:
     get:
       operationId: buscarPuntosAtencion
@@ -96,6 +167,114 @@ components:
       name: apikey
       description: Clave de acceso al API gateway de ASFI Digital (inyectada vía variable de entorno ASFI_API_KEY).
   schemas:
+    TipoEntidadAPIObject:
+      type: object
+      description: Objeto embebido de tipología institucional retornado dentro de cada entidad supervisada.
+      required:
+      - bvigente
+      - codTipo
+      - estadoRegistro
+      - nombre
+      properties:
+        bvigente:
+          type: boolean
+          description: Indicador de vigencia de la categoría tipológica.
+        codTipo:
+          type: string
+          pattern: ^T\d{3}$
+          description: Código alfanumérico de tipo de entidad (T001..T021).
+        estadoRegistro:
+          type: string
+          description: Estado del registro tipológico en ASFI.
+        nombre:
+          type: string
+          description: Nombre oficial de la categoría de entidad financiera.
+    EntidadMercadoAPIItem:
+      type: object
+      description: Registro nativo de una entidad financiera supervisada retornado por GET /api/v1/entidadesMercado.
+      required:
+      - codEntidad
+      - codEnvio
+      - razonSocial
+      - sigla
+      - estadoRegistro
+      - tipoEntidad
+      properties:
+        codEntidad:
+          type: integer
+          format: int64
+          description: Identificador numérico único de la entidad financiera.
+        codEnvio:
+          type: string
+          description: Código de envío institucional asignado por ASFI.
+        razonSocial:
+          type: string
+          description: Razón social oficial de la entidad financiera.
+        sigla:
+          type: string
+          description: Sigla institucional de la entidad (puede incluir espacios finales).
+        estadoRegistro:
+          type: string
+          description: Estado del registro institucional en ASFI.
+        tipoEntidad:
+          $ref: '#/components/schemas/TipoEntidadAPIObject'
+    EntidadesMercadoEnvelope:
+      type: object
+      description: Sobre opcional retornado por GET /api/v1/entidadesMercado cuando envuelve la lista
+        en content.
+      properties:
+        content:
+          type:
+          - array
+          - 'null'
+          description: Arreglo de entidades supervisadas o nulo cuando no existen registros.
+          items:
+            $ref: '#/components/schemas/EntidadMercadoAPIItem'
+    TipoPuntoAtencionAPIItem:
+      type: object
+      description: Registro nativo del catálogo de grupos y subtipos de PAF retornado por GET /api/v1/puntosAtencion/tipos.
+      required:
+      - desGrupo
+      - ccodigo
+      - tdescripcion
+      - tnombre
+      - cgrupo
+      properties:
+        desGrupo:
+          type: string
+          description: Descripción del grupo funcional de punto de atención.
+        ccodigo:
+          type: string
+          description: Código único del subtipo de punto de atención (p. ej. S01, C01).
+        tdescripcion:
+          type: string
+          description: Descripción detallada del subtipo de punto de atención.
+        tnombre:
+          type: string
+          description: Nombre corto del subtipo de punto de atención.
+        cgrupo:
+          type: string
+          enum:
+          - AF
+          - AM
+          - CA
+          - OC
+          - OE
+          - SU
+          - VC
+          description: Código del grupo funcional padre.
+    TiposPuntoAtencionEnvelope:
+      type: object
+      description: Sobre opcional retornado por GET /api/v1/puntosAtencion/tipos cuando envuelve la lista
+        en content.
+      properties:
+        content:
+          type:
+          - array
+          - 'null'
+          description: Arreglo de subtipos de PAF o nulo cuando no existen registros.
+          items:
+            $ref: '#/components/schemas/TipoPuntoAtencionAPIItem'
     BusquedaPAFEnvelope:
       type: object
       description: Sobre opcional retornado por el endpoint cuando envuelve la lista en content.

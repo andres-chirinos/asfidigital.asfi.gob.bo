@@ -18,6 +18,13 @@ Variables clave enlazadas por fragmento de contrato (`#/fields/<columna>`) para 
 | Resource | Column | Type | Local Variable | Relation |
 | :--- | :--- | :--- | :--- | :--- |
 | `BusquedaPAFEnvelope` | `content` | `array` | — | — |
+| `EntidadMercadoAPIItem` | `codEntidad` | `integer (int64)` | — | — |
+| `EntidadMercadoAPIItem` | `codEnvio` | `string` | — | — |
+| `EntidadMercadoAPIItem` | `estadoRegistro` | `string` | — | — |
+| `EntidadMercadoAPIItem` | `razonSocial` | `string` | — | — |
+| `EntidadMercadoAPIItem` | `sigla` | `string` | — | — |
+| `EntidadMercadoAPIItem` | `tipoEntidad` | `object` | — | — |
+| `EntidadesMercadoEnvelope` | `content` | `array` | — | — |
 | `PuntoAtencionAPIItem` | `centidadTipo` | `integer (int64)` | — | — |
 | `PuntoAtencionAPIItem` | `cgrupo` | `string` | — | — |
 | `PuntoAtencionAPIItem` | `codigoEntidad` | `integer (int64)` | — | — |
@@ -35,6 +42,16 @@ Variables clave enlazadas por fragmento de contrato (`#/fields/<columna>`) para 
 | `PuntoAtencionAPIItem` | `tdescripcion` | `string` | — | — |
 | `PuntoAtencionAPIItem` | `tentidadSigla` | `string` | — | — |
 | `PuntoAtencionAPIItem` | `tipoPAF` | `string` | — | — |
+| `TipoEntidadAPIObject` | `bvigente` | `boolean` | — | — |
+| `TipoEntidadAPIObject` | `codTipo` | `string` | — | — |
+| `TipoEntidadAPIObject` | `estadoRegistro` | `string` | — | — |
+| `TipoEntidadAPIObject` | `nombre` | `string` | — | — |
+| `TipoPuntoAtencionAPIItem` | `ccodigo` | `string` | — | — |
+| `TipoPuntoAtencionAPIItem` | `cgrupo` | `string` | — | — |
+| `TipoPuntoAtencionAPIItem` | `desGrupo` | `string` | — | — |
+| `TipoPuntoAtencionAPIItem` | `tdescripcion` | `string` | — | — |
+| `TipoPuntoAtencionAPIItem` | `tnombre` | `string` | — | — |
+| `TiposPuntoAtencionEnvelope` | `content` | `array` | — | — |
 | `departamentos_asfi` | `capital` | `string` | — | — |
 | `departamentos_asfi` | `code` | `string` | — | — |
 | `departamentos_asfi` | `ine_code` | `string` | — | — |

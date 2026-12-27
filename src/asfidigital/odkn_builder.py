@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import shutil
@@ -894,6 +895,19 @@ def _to_odcs_contract(
 
 def _build_openapi_spec() -> dict[str, Any]:
     """Build the OpenAPI 3.1.0 contract for the public ASFI Digital REST API (local $refs only)."""
+    def _error_responses() -> dict[str, dict[str, str]]:
+        return {
+            "204": {"description": "Sin resultados para la consulta solicitada."},
+            "401": {"description": "Cabecera apikey ausente o inválida."},
+            "403": {"description": "Acceso denegado por política del gateway ASFI."},
+            "404": {"description": "Recurso o combinación sin registros disponibles."},
+            "429": {"description": "Límite de tasa excedido; respetar cabecera Retry-After."},
+            "500": {"description": "Error interno transitorio del servidor ASFI."},
+            "502": {"description": "Error de pasarela transitorio (Bad Gateway)."},
+            "503": {"description": "Servicio temporalmente no disponible."},
+            "504": {"description": "Tiempo de espera agotado en pasarela."},
+        }
+
     return {
         "openapi": "3.1.0",
         "info": {
@@ -901,8 +915,9 @@ def _build_openapi_spec() -> dict[str, Any]:
             "version": "1.0.0",
             "description": (
                 "Contrato OpenAPI 3.1.0 del servicio público REST de ASFI Digital Bolivia "
-                "para la consulta de Puntos de Atención Financiera (PAF) por departamento, "
-                "entidad financiera supervisada y grupo funcional."
+                "para la consulta de entidades financieras supervisadas, catálogo de grupos "
+                "y subtipos de Puntos de Atención Financiera (PAF), y búsqueda de PAF por "
+                "departamento, entidad y grupo funcional."
             ),
             "license": {"name": "CC-BY-4.0", "identifier": "CC-BY-4.0"},
         },
@@ -914,6 +929,74 @@ def _build_openapi_spec() -> dict[str, Any]:
         ],
         "security": [{"AsfiApiKey": []}],
         "paths": {
+            "/api/v1/entidadesMercado": {
+                "get": {
+                    "operationId": "listarEntidadesMercado",
+                    "summary": "Listar entidades financieras supervisadas del mercado boliviano",
+                    "description": (
+                        "Retorna el catálogo completo de entidades financieras supervisadas "
+                        "registradas por ASFI junto con su objeto de tipología (tipoEntidad). "
+                        "Requiere cabecera apikey."
+                    ),
+                    "responses": {
+                        "200": {
+                            "description": "Lista de entidades financieras o sobre JSON con propiedad content.",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "oneOf": [
+                                            {
+                                                "type": "array",
+                                                "items": {
+                                                    "$ref": "#/components/schemas/EntidadMercadoAPIItem"
+                                                },
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/EntidadesMercadoEnvelope"
+                                            },
+                                        ]
+                                    }
+                                }
+                            },
+                        },
+                        **_error_responses(),
+                    },
+                }
+            },
+            "/api/v1/puntosAtencion/tipos": {
+                "get": {
+                    "operationId": "listarTiposPuntoAtencion",
+                    "summary": "Listar catálogo de grupos y subtipos de Puntos de Atención Financiera",
+                    "description": (
+                        "Retorna el catálogo oficial de grupos funcionales (cgrupo) y subtipos "
+                        "de punto de atención financiera (ccodigo) publicados por ASFI. "
+                        "Requiere cabecera apikey."
+                    ),
+                    "responses": {
+                        "200": {
+                            "description": "Lista de tipos de punto de atención o sobre JSON con propiedad content.",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "oneOf": [
+                                            {
+                                                "type": "array",
+                                                "items": {
+                                                    "$ref": "#/components/schemas/TipoPuntoAtencionAPIItem"
+                                                },
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/TiposPuntoAtencionEnvelope"
+                                            },
+                                        ]
+                                    }
+                                }
+                            },
+                        },
+                        **_error_responses(),
+                    },
+                }
+            },
             "/api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}": {
                 "get": {
                     "operationId": "buscarPuntosAtencion",
@@ -984,7 +1067,7 @@ def _build_openapi_spec() -> dict[str, Any]:
                         "504": {"description": "Tiempo de espera agotado en pasarela."},
                     },
                 }
-            }
+            },
         },
         "components": {
             "securitySchemes": {
@@ -996,6 +1079,77 @@ def _build_openapi_spec() -> dict[str, Any]:
                 }
             },
             "schemas": {
+                "TipoEntidadAPIObject": {
+                    "type": "object",
+                    "description": "Objeto embebido de tipología institucional retornado dentro de cada entidad supervisada.",
+                    "required": ["bvigente", "codTipo", "estadoRegistro", "nombre"],
+                    "properties": {
+                        "bvigente": {"type": "boolean", "description": "Indicador de vigencia de la categoría tipológica."},
+                        "codTipo": {"type": "string", "pattern": "^T\\d{3}$", "description": "Código alfanumérico de tipo de entidad (T001..T021)."},
+                        "estadoRegistro": {"type": "string", "description": "Estado del registro tipológico en ASFI."},
+                        "nombre": {"type": "string", "description": "Nombre oficial de la categoría de entidad financiera."},
+                    },
+                },
+                "EntidadMercadoAPIItem": {
+                    "type": "object",
+                    "description": "Registro nativo de una entidad financiera supervisada retornado por GET /api/v1/entidadesMercado.",
+                    "required": [
+                        "codEntidad",
+                        "codEnvio",
+                        "razonSocial",
+                        "sigla",
+                        "estadoRegistro",
+                        "tipoEntidad",
+                    ],
+                    "properties": {
+                        "codEntidad": {"type": "integer", "format": "int64", "description": "Identificador numérico único de la entidad financiera."},
+                        "codEnvio": {"type": "string", "description": "Código de envío institucional asignado por ASFI."},
+                        "razonSocial": {"type": "string", "description": "Razón social oficial de la entidad financiera."},
+                        "sigla": {"type": "string", "description": "Sigla institucional de la entidad (puede incluir espacios finales)."},
+                        "estadoRegistro": {"type": "string", "description": "Estado del registro institucional en ASFI."},
+                        "tipoEntidad": {"$ref": "#/components/schemas/TipoEntidadAPIObject"},
+                    },
+                },
+                "EntidadesMercadoEnvelope": {
+                    "type": "object",
+                    "description": "Sobre opcional retornado por GET /api/v1/entidadesMercado cuando envuelve la lista en content.",
+                    "properties": {
+                        "content": {
+                            "type": ["array", "null"],
+                            "description": "Arreglo de entidades supervisadas o nulo cuando no existen registros.",
+                            "items": {"$ref": "#/components/schemas/EntidadMercadoAPIItem"},
+                        }
+                    },
+                },
+                "TipoPuntoAtencionAPIItem": {
+                    "type": "object",
+                    "description": "Registro nativo del catálogo de grupos y subtipos de PAF retornado por GET /api/v1/puntosAtencion/tipos.",
+                    "required": [
+                        "desGrupo",
+                        "ccodigo",
+                        "tdescripcion",
+                        "tnombre",
+                        "cgrupo",
+                    ],
+                    "properties": {
+                        "desGrupo": {"type": "string", "description": "Descripción del grupo funcional de punto de atención."},
+                        "ccodigo": {"type": "string", "description": "Código único del subtipo de punto de atención (p. ej. S01, C01)."},
+                        "tdescripcion": {"type": "string", "description": "Descripción detallada del subtipo de punto de atención."},
+                        "tnombre": {"type": "string", "description": "Nombre corto del subtipo de punto de atención."},
+                        "cgrupo": {"type": "string", "enum": ["AF", "AM", "CA", "OC", "OE", "SU", "VC"], "description": "Código del grupo funcional padre."},
+                    },
+                },
+                "TiposPuntoAtencionEnvelope": {
+                    "type": "object",
+                    "description": "Sobre opcional retornado por GET /api/v1/puntosAtencion/tipos cuando envuelve la lista en content.",
+                    "properties": {
+                        "content": {
+                            "type": ["array", "null"],
+                            "description": "Arreglo de subtipos de PAF o nulo cuando no existen registros.",
+                            "items": {"$ref": "#/components/schemas/TipoPuntoAtencionAPIItem"},
+                        }
+                    },
+                },
                 "BusquedaPAFEnvelope": {
                     "type": "object",
                     "description": "Sobre opcional retornado por el endpoint cuando envuelve la lista en content.",
@@ -1724,7 +1878,7 @@ El esquema técnico reside en [tipos_punto_atencion.schema.json](tipos_punto_ate
     svc_fm = {
         "type": "API Endpoint",
         "title": "API Pública de Búsqueda de Puntos de Atención (ASFI Digital)",
-        "description": "Servicio REST de solo lectura de ASFI Digital Bolivia que expone el catálogo de puntos de atención financiera por departamento, entidad y grupo.",
+        "description": "Servicio REST de solo lectura de ASFI Digital Bolivia que expone los catálogos de entidades financieras supervisadas, tipos de punto de atención y búsqueda de puntos de atención financiera por departamento, entidad y grupo.",
         "tags": ["TLP:CLEAR", "asfi", "api", "openapi", "rest"],
         "status": "draft",
         "generated": _base_generated(generated_at),
@@ -1759,6 +1913,8 @@ El esquema técnico reside en [tipos_punto_atencion.schema.json](tipos_punto_ate
             "relations": [
                 {"predicate": "skos:related", "ref": "wd:Q750"},
                 {"predicate": "skos:related", "path": "/datasets/puntos_atencion.md"},
+                {"predicate": "skos:related", "path": "/datasets/entidades_mercado.md"},
+                {"predicate": "skos:related", "path": "/datasets/tipos_punto_atencion.md"},
                 {"predicate": "skos:related", "path": "/rules/deduplicacion_codigo_paf.md"},
             ],
         },
@@ -1769,14 +1925,17 @@ Servicio HTTP REST de solo lectura operado por la Autoridad de Supervisión del 
 
 ## Operación y Seguridad
 
-- **Operación principal:** `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}` sobre `https://asfidigitalapi.asfi.gob.bo`.
+- **Endpoints expuestos** sobre `https://asfidigitalapi.asfi.gob.bo`:
+  - `GET /api/v1/entidadesMercado` — catálogo de [entidades financieras supervisadas](../datasets/entidades_mercado.md).
+  - `GET /api/v1/puntosAtencion/tipos` — catálogo de [grupos y subtipos de punto de atención](../datasets/tipos_punto_atencion.md).
+  - `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}` — búsqueda de [puntos de atención financiera](../datasets/puntos_atencion.md).
 - **Autenticación:** cabecera HTTP `apikey` provista en tiempo de ejecución mediante la variable de entorno `ASFI_API_KEY` (nunca embebida en el repositorio ni en contratos).
 - **Política de extracción cortés:** el cliente reproducible ejecuta consultas secuenciales (`concurrency=1`) con espera de `0.35s` entre peticiones, caché local de respuestas JSON y reintentos con retroceso exponencial respetando `Retry-After`.
-- **Comportamiento conocido de respuesta:** el endpoint puede devolver un arreglo JSON directo o un objeto envolvente `{ "content": [...] }`, y ocasionalmente incluye registros cuyo `codigoEntidad` o `cgrupo` difiere de los parámetros de ruta consultados. Este comportamiento se documenta y resuelve determinísticamente mediante la regla de [deduplicación por clave compuesta](../rules/deduplicacion_codigo_paf.md).
+- **Comportamiento conocido de respuesta:** los endpoints pueden devolver un arreglo JSON directo o un objeto envolvente `{ "content": [...] }`, y el endpoint de búsqueda ocasionalmente incluye registros cuyo `codigoEntidad` o `cgrupo` difiere de los parámetros de ruta consultados. Este comportamiento se documenta y resuelve determinísticamente mediante la regla de [deduplicación por clave compuesta](../rules/deduplicacion_codigo_paf.md).
 
 ## Contrato OpenAPI 3.1.0
 
-Los parámetros de ruta, códigos de respuesta y esquemas nativos de los 17 campos devueltos por el servicio se encuentran especificados en [asfidigital_api.openapi.yaml](asfidigital_api.openapi.yaml)[^openapi-spec].
+Las tres operaciones `GET`, parámetros de ruta, códigos de respuesta y esquemas locales (`TipoEntidadAPIObject`, `EntidadMercadoAPIItem`, `TipoPuntoAtencionAPIItem` y `PuntoAtencionAPIItem`) se encuentran especificados en [asfidigital_api.openapi.yaml](asfidigital_api.openapi.yaml)[^openapi-spec].
 """
     _write_text_lf(out_dir / "services" / "asfidigital_api.md", _render_md_with_frontmatter(svc_fm, svc_body))
 
@@ -3030,7 +3189,7 @@ Conjuntos de datos reconciliados del sistema financiero boliviano supervisado po
 
 Interfaces HTTP de origen documentadas mediante contratos OpenAPI 3.1.0:
 
-- [API Pública de Búsqueda de Puntos de Atención (ASFI Digital)](asfidigital_api.md) — endpoint de solo lectura `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}`.
+- [API Pública de Búsqueda de Puntos de Atención (ASFI Digital)](asfidigital_api.md) — servicio REST de solo lectura con 3 endpoints (`GET /api/v1/entidadesMercado`, `GET /api/v1/puntosAtencion/tipos` y `GET /api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}`).
 """,
         "classifications/index.md": f"""# Clasificaciones
 
@@ -3337,6 +3496,28 @@ def build_odkn_bundle(
         processed_dir / "tipos_punto_atencion.csv",
         required_columns=("cgrupo", "desGrupo", "ccodigo", "tnombre", "tdescripcion"),
     )
+
+    report_outputs = report["outputs"]
+    for dataset_name, raw_bytes, rows in (
+        ("puntos_atencion", paf_raw_bytes, paf_rows),
+        ("entidades_mercado", ent_raw_bytes, entidades_rows),
+        ("tipos_punto_atencion", tip_raw_bytes, tipos_rows),
+    ):
+        csv_key = f"{dataset_name}.csv"
+        expected_entry = report_outputs[csv_key]
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        expected_sha = expected_entry["sha256"]
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"Processed CSV desync for {csv_key}: SHA-256 mismatch against "
+                f"{report_path} (expected {expected_sha}, actual {actual_sha})"
+            )
+        expected_rows = expected_entry["rows_or_features"]
+        if len(rows) != expected_rows:
+            raise ValueError(
+                f"Processed CSV desync for {csv_key}: row count mismatch against "
+                f"{report_path} (expected {expected_rows}, actual {len(rows)})"
+            )
 
     metrics = _compute_bundle_metrics(
         report=report,
