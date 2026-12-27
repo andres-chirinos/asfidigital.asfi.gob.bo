@@ -1340,3 +1340,72 @@ def test_duckdb_computations_temporal_half_open_boundaries_and_solo_vigentes_fal
     vig_false = _run_duckdb_in_dir(bundle_copy, conc_sql, {"solo_vigentes": False})
     assert sum(r["entidades_registradas"] for r in vig_false) == 345
     assert "T099" in {r["tipo_entidad_codigo"] for r in vig_false}
+
+
+def test_package_and_cli_work_without_odkn_and_build_odkn_fails_cleanly_non_destructively(
+    tmp_path: Path,
+) -> None:
+    """PR1-I3-GAP-02: package import & non-ODKN CLI work without `odkn`; `build-odkn` fails cleanly & non-destructively."""
+    # 1. `import asfidigital`, `asfidigital --help`, and `asfidigital verify-raw` succeed when `odkn` is blocked.
+    ok_script = (
+        "import sys\n"
+        "sys.modules['odkn'] = None\n"
+        "import asfidigital\n"
+        "from click.testing import CliRunner\n"
+        "from asfidigital.cli import main\n"
+        "runner = CliRunner()\n"
+        "r_help = runner.invoke(main, ['--help'])\n"
+        "assert r_help.exit_code == 0, r_help.output\n"
+        "assert 'verify-raw' in r_help.output and 'build-odkn' in r_help.output\n"
+        "r_verify = runner.invoke(main, ['verify-raw', '--raw-dir', sys.argv[1]])\n"
+        "assert r_verify.exit_code == 0, r_verify.output\n"
+        "assert 'OK:' in r_verify.output\n"
+        "print('NO_ODKN_OK')\n"
+    )
+    ok_proc = subprocess.run(
+        [sys.executable, "-c", ok_script, str(REPO_ROOT / "data" / "raw")],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, f"Unexpected failure without odkn:\n{ok_proc.stdout}\n{ok_proc.stderr}"
+    assert "NO_ODKN_OK" in ok_proc.stdout
+
+    # 2. `asfidigital build-odkn` fails cleanly with actionable Error (no traceback) and preserves existing output_dir.
+    protected_out = tmp_path / "protected_bundle"
+    protected_out.mkdir()
+    sentinel = protected_out / "sentinel.txt"
+    sentinel.write_text("keep-me-intact\n", encoding="utf-8")
+
+    build_script = (
+        "import sys\n"
+        "sys.modules['odkn'] = None\n"
+        "from asfidigital.cli import main\n"
+        "main(args=sys.argv[1:], standalone_mode=True)\n"
+    )
+    build_proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            build_script,
+            "build-odkn",
+            "--processed-dir",
+            str(PROCESSED_DIR),
+            "--raw-manifest",
+            str(REPO_ROOT / "data" / "raw" / "manifest.json"),
+            "--output",
+            str(protected_out),
+        ],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    combined_output = f"{build_proc.stdout}\n{build_proc.stderr}"
+    assert build_proc.returncode != 0, f"Expected non-zero exit when odkn is absent:\n{combined_output}"
+    assert "Error:" in combined_output, f"Expected Click 'Error:' message:\n{combined_output}"
+    assert "odkn" in combined_output.lower(), f"Expected actionable 'odkn' message:\n{combined_output}"
+    assert "Traceback" not in combined_output, f"Unexpected traceback in output:\n{combined_output}"
+    assert sentinel.is_file() and sentinel.read_text(encoding="utf-8") == "keep-me-intact\n"
+

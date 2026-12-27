@@ -3320,3 +3320,80 @@ def test_cli_live_extract_rejects_malformed_local_catalogs_cleanly(
     assert "Traceback" not in res_tip.output
     assert res_tip.exception is None or isinstance(res_tip.exception, SystemExit)
 
+
+def test_cli_dry_run_rejects_short_empty_and_malformed_local_catalogs_cleanly(
+    tmp_path: Path,
+) -> None:
+    """PR1-I3-GAP-01: `asfidigital extract --dry-run` matches live extract 1-for-1 on malformed/empty/short catalogs."""
+    runner = CliRunner()
+    valid_ent = (
+        "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n"
+        '100,E,Banco Test,BT,A,"{}"\n'
+    )
+    valid_tip = (
+        "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\n"
+        "Cajero,C01,Cajero Automático,Cajero,CA\n"
+    )
+
+    cases = [
+        (
+            "short_tipos_row",
+            valid_ent,
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\nCajero,C01,Desc\n",
+        ),
+        ("wrong_col_ent_header_only", "wrong_col\n", valid_tip),
+        ("wrong_col_tip_header_only", valid_ent, "wrong_col\n"),
+        (
+            "empty_ent_header_only",
+            "codEntidad,codEnvio,razonSocial,sigla,estadoRegistro,tipoEntidad\n",
+            valid_tip,
+        ),
+        (
+            "empty_tip_header_only",
+            valid_ent,
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\n",
+        ),
+        ("zero_byte_ent", "", valid_tip),
+        ("zero_byte_tip", valid_ent, ""),
+        (
+            "whitespace_cgrupo_row",
+            valid_ent,
+            "desGrupo,ccodigo,tdescripcion,tnombre,cgrupo\nCajero,C01,Desc,Nombre,   \n",
+        ),
+    ]
+
+    for label, ent_text, tip_text in cases:
+        case_dir = tmp_path / label
+        case_dir.mkdir()
+        (case_dir / "entidades_mercado.csv").write_text(ent_text, encoding="utf-8")
+        (case_dir / "puntosAtencion_tipos.csv").write_text(tip_text, encoding="utf-8")
+
+        dry_res = runner.invoke(
+            cli_main,
+            ["extract", "--dry-run", "--raw-dir", str(case_dir)],
+        )
+        assert dry_res.exit_code != 0, f"{label} (--dry-run): expected non-zero, got:\n{dry_res.output}"
+        assert "Error:" in dry_res.output, f"{label} (--dry-run): missing 'Error:' in:\n{dry_res.output}"
+        assert "Traceback" not in dry_res.output, f"{label} (--dry-run): unexpected traceback:\n{dry_res.output}"
+        assert dry_res.exception is None or isinstance(dry_res.exception, SystemExit)
+
+        live_res = runner.invoke(
+            cli_main,
+            [
+                "extract",
+                "--raw-dir",
+                str(case_dir),
+                "--api-key",
+                "fake-key",
+                "--delay",
+                "0",
+                "--dept",
+                "2",
+            ],
+        )
+        assert live_res.exit_code != 0, f"{label} (live): expected non-zero, got:\n{live_res.output}"
+        assert "Error:" in live_res.output, f"{label} (live): missing 'Error:' in:\n{live_res.output}"
+        assert "Traceback" not in live_res.output, f"{label} (live): unexpected traceback:\n{live_res.output}"
+        assert live_res.exception is None or isinstance(live_res.exception, SystemExit)
+
+
