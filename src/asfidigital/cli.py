@@ -1,0 +1,310 @@
+"""Command-line interface for the ASFI Digital Bolivia data pipeline."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+from pathlib import Path
+
+import click
+
+from asfidigital import __version__
+from asfidigital.extract import (
+    ASFIAuthError,
+    ASFIExtractor,
+    ASFIRequestError,
+    DEFAULT_DELAY_SECONDS,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT_SECONDS,
+    DEPARTAMENTOS,
+    ExtractConfig,
+    verify_raw_manifest,
+    write_raw_manifest,
+)
+
+
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.version_option(version=__version__, prog_name="asfidigital")
+def main() -> None:
+    """ASFI Digital Bolivia reproducible extraction and data pipeline CLI."""
+
+
+@main.command("extract")
+@click.option(
+    "--raw-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/raw"),
+    show_default=True,
+    help="Directory containing entidades_mercado.csv and puntosAtencion_tipos.csv.",
+)
+@click.option(
+    "--output",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output CSV path (defaults to <raw-dir>/puntosAtencion_busqueda_completo.csv).",
+)
+@click.option(
+    "--cache-dir",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Directory for raw JSON response snapshots (defaults to <raw-dir>/.cache).",
+)
+@click.option(
+    "--api-key",
+    type=str,
+    default=None,
+    envvar="ASFI_API_KEY",
+    help="ASFI API key (reads ASFI_API_KEY environment variable by default).",
+)
+@click.option(
+    "--delay",
+    type=float,
+    default=DEFAULT_DELAY_SECONDS,
+    show_default=True,
+    help="Polite delay in seconds between sequential HTTP requests.",
+)
+@click.option(
+    "--timeout",
+    type=float,
+    default=DEFAULT_TIMEOUT_SECONDS,
+    show_default=True,
+    help="Per-request HTTP timeout in seconds.",
+)
+@click.option(
+    "--max-retries",
+    type=int,
+    default=DEFAULT_MAX_RETRIES,
+    show_default=True,
+    help="Maximum retries on transient HTTP 429/5xx or transport errors.",
+)
+@click.option(
+    "--no-cache",
+    is_flag=True,
+    default=False,
+    help="Disable reading from the raw JSON response cache.",
+)
+@click.option(
+    "--dept",
+    "departamentos",
+    multiple=True,
+    help="Filter to specific ASFI department codes (repeatable, e.g. --dept 1 --dept 2).",
+)
+@click.option(
+    "--entidad",
+    "entidades",
+    multiple=True,
+    type=int,
+    help="Filter to specific entity codes (repeatable).",
+)
+@click.option(
+    "--grupo",
+    "grupos",
+    multiple=True,
+    help="Filter to specific PAF group codes (repeatable, e.g. --grupo CA).",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Print planned combination count and configuration without issuing HTTP requests.",
+)
+def extract_cmd(
+    raw_dir: Path,
+    output: Path | None,
+    cache_dir: Path | None,
+    api_key: str | None,
+    delay: float,
+    timeout: float,
+    max_retries: int,
+    no_cache: bool,
+    departamentos: tuple[str, ...],
+    entidades: tuple[int, ...],
+    grupos: tuple[str, ...],
+    dry_run: bool,
+) -> None:
+    """Fetch PAF records politely (concurrency=1) from the ASFI API."""
+    resolved_cache = cache_dir if cache_dir is not None else raw_dir / ".cache"
+    raw_key = api_key if api_key is not None else os.environ.get("ASFI_API_KEY")
+    cleaned_key = raw_key.strip() if isinstance(raw_key, str) else ""
+    api_key_configured = bool(cleaned_key)
+
+    try:
+        config = ExtractConfig(
+            api_key=cleaned_key or None,
+            delay_seconds=delay,
+            timeout_seconds=timeout,
+            max_retries=max_retries,
+            concurrency=1,
+            cache_dir=resolved_cache,
+            use_cache=not no_cache,
+        )
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    dept_codes = (
+        list(dict.fromkeys(str(d).strip() for d in departamentos))
+        if departamentos
+        else list(DEPARTAMENTOS.keys())
+    )
+    entidad_ids: list[int] | None = (
+        sorted({int(e) for e in entidades}) if entidades else None
+    )
+    grupo_codes: list[str] | None = (
+        sorted({str(g).strip() for g in grupos}) if grupos else None
+    )
+
+    if dry_run:
+        if entidad_ids is None:
+            entidades_csv = raw_dir / "entidades_mercado.csv"
+            if entidades_csv.is_file():
+                try:
+                    with entidades_csv.open("r", encoding="utf-8", newline="") as fh:
+                        entidad_ids = sorted(
+                            {int(row["codEntidad"]) for row in csv.DictReader(fh)}
+                        )
+                except (OSError, UnicodeDecodeError, csv.Error, KeyError, ValueError) as exc:
+                    raise click.ClickException(
+                        f"Failed to read {entidades_csv}: {exc}"
+                    ) from exc
+
+        if grupo_codes is None:
+            tipos_csv = raw_dir / "puntosAtencion_tipos.csv"
+            if tipos_csv.is_file():
+                try:
+                    with tipos_csv.open("r", encoding="utf-8", newline="") as fh:
+                        grupo_codes = sorted(
+                            {row["cgrupo"].strip() for row in csv.DictReader(fh)}
+                        )
+                except (OSError, UnicodeDecodeError, csv.Error, KeyError) as exc:
+                    raise click.ClickException(
+                        f"Failed to read {tipos_csv}: {exc}"
+                    ) from exc
+
+        dept_count = len(dept_codes)
+        entidades_count = len(entidad_ids) if entidad_ids is not None else None
+        grupos_count = len(grupo_codes) if grupo_codes is not None else None
+        total_combinations = (
+            dept_count * entidades_count * grupos_count
+            if entidades_count is not None and grupos_count is not None
+            else None
+        )
+
+        click.echo(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "raw_dir": raw_dir.as_posix(),
+                    "output": (
+                        output or (raw_dir / "puntosAtencion_busqueda_completo.csv")
+                    ).as_posix(),
+                    "cache_dir": resolved_cache.as_posix(),
+                    "use_cache": not no_cache,
+                    "concurrency": config.concurrency,
+                    "delay_seconds": config.delay_seconds,
+                    "timeout_seconds": config.timeout_seconds,
+                    "max_retries": config.max_retries,
+                    "departamentos_count": dept_count,
+                    "entidades_count": entidades_count,
+                    "grupos_count": grupos_count,
+                    "total_combinations": total_combinations,
+                    "api_key_configured": api_key_configured,
+                },
+                indent=2,
+                allow_nan=False,
+            )
+        )
+        return
+
+    if not api_key_configured:
+        raise click.ClickException(
+            "Missing ASFI_API_KEY environment variable (or --api-key option)."
+        )
+
+    try:
+        with ASFIExtractor(config) as extractor:
+            summary = extractor.extract_all(
+                raw_dir,
+                output_csv=output,
+                departamentos=dept_codes,
+                entidades=entidad_ids,
+                grupos=grupo_codes,
+            )
+    except (ValueError, FileNotFoundError, ASFIAuthError, ASFIRequestError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    click.echo(
+        f"Extracted {summary.rows_written} rows from "
+        f"{summary.successful_combinations}/{summary.total_combinations} combinations "
+        f"(http={summary.http_requests}, cache_hits={summary.cache_hits}, "
+        f"mismatches_filtered={summary.mismatched_items_filtered}, "
+        f"duplicates_skipped={summary.duplicate_pafs_skipped}) -> {summary.output_csv}"
+    )
+
+
+@main.command("verify-raw")
+@click.option(
+    "--raw-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/raw"),
+    show_default=True,
+    help="Directory containing raw ASFI CSV snapshots.",
+)
+@click.option(
+    "--manifest",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Path to raw manifest JSON (defaults to <raw-dir>/manifest.json).",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit machine-readable verification result.",
+)
+def verify_raw_cmd(raw_dir: Path, manifest: Path | None, as_json: bool) -> None:
+    """Verify SHA-256 checksums, sizes, and row counts against data/raw/manifest.json."""
+    errors = verify_raw_manifest(raw_dir, manifest_path=manifest)
+    ok = len(errors) == 0
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {"ok": ok, "errors": errors},
+                indent=2,
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        )
+    elif ok:
+        click.echo(f"OK: all raw snapshots in {raw_dir} match manifest.")
+    else:
+        for err in errors:
+            click.echo(f"ERROR: {err}", err=True)
+
+    if not ok:
+        raise SystemExit(1)
+
+
+@main.command("manifest-raw")
+@click.option(
+    "--raw-dir",
+    type=click.Path(path_type=Path),
+    default=Path("data/raw"),
+    show_default=True,
+    help="Directory containing raw ASFI CSV snapshots.",
+)
+@click.option(
+    "--manifest",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output manifest path (defaults to <raw-dir>/manifest.json).",
+)
+def manifest_raw_cmd(raw_dir: Path, manifest: Path | None) -> None:
+    """Generate or refresh data/raw/manifest.json for the 3 raw CSV snapshots."""
+    try:
+        written = write_raw_manifest(raw_dir, manifest_path=manifest)
+    except FileNotFoundError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Wrote raw manifest to {written}")
