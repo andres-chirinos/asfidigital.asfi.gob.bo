@@ -281,27 +281,42 @@ export function mountEntidades() {
 
     renderTopChart(filtered);
 
+    function selectEntityRow(row, tr) {
+      renderDetail(row);
+      tableEl.querySelectorAll('tbody tr.is-highlighted').forEach((el) => {
+        el.classList.remove('is-highlighted');
+      });
+      tr?.classList.add('is-highlighted');
+      tableEl.querySelectorAll('tbody .table-row-btn').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.closest('tr') === tr ? 'true' : 'false');
+      });
+    }
+
     renderEditorialTable(tableEl, {
       rows: filtered,
       caption: 'Listado de entidades financieras supervisadas',
       initialSort: { key: 'pafCount', dir: 'desc' },
       highlightRow: (row) => row.codEntidad === selectedEntityId,
       onRowClick: (row, tr) => {
-        renderDetail(row);
-        tableEl.querySelectorAll('tbody tr.is-highlighted').forEach((el) => {
-          el.classList.remove('is-highlighted');
-        });
-        tr?.classList.add('is-highlighted');
+        selectEntityRow(row, tr);
       },
       columns: [
         {
           key: 'razonSocial',
           label: 'Entidad',
-          format: (val) => {
-            const span = document.createElement('span');
-            span.className = 'cell-entity';
-            span.textContent = String(val || '—');
-            return span;
+          format: (val, row) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cell-entity table-row-btn';
+            btn.setAttribute(
+              'aria-pressed',
+              row.codEntidad === selectedEntityId ? 'true' : 'false',
+            );
+            btn.textContent = String(val || '—');
+            btn.addEventListener('click', () => {
+              selectEntityRow(row, btn.closest('tr'));
+            });
+            return btn;
           },
         },
         { key: 'sigla', label: 'Sigla' },

@@ -19,6 +19,14 @@ function truncateLabel(str, maxLen = 28) {
   return s.length > maxLen ? `${s.slice(0, maxLen - 1)}…` : s;
 }
 
+function renderUnavailable(el, message = 'No se pudo cargar esta sección.') {
+  el.removeAttribute('aria-busy');
+  const p = document.createElement('p');
+  p.className = 'card-note';
+  p.textContent = message;
+  return p;
+}
+
 export function mountOverview() {
   const choroEl = document.getElementById('overview-choropleth');
   const deptBarsEl = document.getElementById('overview-dept-bars');
@@ -30,9 +38,13 @@ export function mountOverview() {
   defineResponsiveWidth(main, deptBarsEl, 280, 560);
 
   main.define('summary', async () => {
-    const res = await fetch(resolveDataUrl('data/summary.json'));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    try {
+      const res = await fetch(resolveDataUrl('data/summary.json'));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch {
+      return null;
+    }
   });
 
   defineChart(
@@ -40,6 +52,7 @@ export function mountOverview() {
     'choroplethChart',
     choroEl,
     (summary) => {
+      if (!summary) return renderUnavailable(choroEl);
       const valuesByDepto = new Map(
         (summary.byDepartment || []).map((d) => [d.departamento, d.total]),
       );
@@ -64,6 +77,7 @@ export function mountOverview() {
     'deptBarsChart',
     deptBarsEl,
     (summary, width) => {
+      if (!summary) return renderUnavailable(deptBarsEl);
       const data = summary.byDepartment || [];
       const maxVal = Math.max(...data.map((d) => d.total), 1);
       const chart = Plot.plot({
@@ -117,6 +131,7 @@ export function mountOverview() {
     'groupBarsChart',
     groupBarsEl,
     (summary, width) => {
+      if (!summary) return renderUnavailable(groupBarsEl);
       const data = summary.byGroup || [];
       const maxVal = Math.max(...data.map((d) => d.total), 1);
       const chart = Plot.plot({
@@ -170,6 +185,7 @@ export function mountOverview() {
     'topEntitiesList',
     topEntitiesEl,
     (summary) => {
+      if (!summary) return renderUnavailable(topEntitiesEl);
       const top10 = (summary.topEntities || []).slice(0, 10);
       const ol = document.createElement('ol');
       ol.className = 'ranking-list';

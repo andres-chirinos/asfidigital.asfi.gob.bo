@@ -512,15 +512,6 @@ export function mountMapa() {
   }
 
   function computeNearest(lat, lon, sourceLabel = '') {
-    if (!filteredPoints.length) {
-      nearestResults = [];
-      nearestListEl.innerHTML = '';
-      geoStatusEl.className = 'geo-status is-error';
-      geoStatusEl.textContent =
-        'No hay puntos visibles con los filtros actuales. Limpie los filtros e intente nuevamente.';
-      return;
-    }
-
     const coords = projection ? projection([lon, lat]) : null;
     userLocation = {
       lat,
@@ -529,6 +520,16 @@ export function mountMapa() {
       py: coords ? coords[1] : -9999,
       label: sourceLabel,
     };
+
+    if (!filteredPoints.length) {
+      nearestResults = [];
+      nearestListEl.innerHTML = '';
+      geoStatusEl.className = 'geo-status is-error';
+      geoStatusEl.textContent =
+        'No hay puntos visibles con los filtros actuales. Limpie los filtros e intente nuevamente.';
+      scheduleRender();
+      return;
+    }
 
     const top = [];
     for (const pt of filteredPoints) {
