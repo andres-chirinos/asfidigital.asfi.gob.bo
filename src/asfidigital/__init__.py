@@ -4,6 +4,7 @@ __version__ = "0.1.0"
 
 from asfidigital.extract import (
     ASFIAuthError,
+    ASFICacheError,
     ASFIExtractor,
     ASFIRequestError,
     DEPARTAMENTOS,
@@ -42,6 +43,7 @@ from asfidigital.odkn_builder import (
 __all__ = [
     "__version__",
     "ASFIAuthError",
+    "ASFICacheError",
     "ASFIExtractor",
     "ASFIRequestError",
     "BOLIVIA_BBOX",

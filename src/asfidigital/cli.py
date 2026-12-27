@@ -268,7 +268,15 @@ def extract_cmd(
                 entidades=entidad_ids,
                 grupos=grupo_codes,
             )
-    except (ValueError, FileNotFoundError, OSError, ASFIAuthError, ASFIRequestError) as exc:
+    except (
+        ValueError,
+        FileNotFoundError,
+        KeyError,
+        OSError,
+        csv.Error,
+        ASFIAuthError,
+        ASFIRequestError,
+    ) as exc:
         raise click.ClickException(str(exc)) from exc
 
     click.echo(
@@ -460,7 +468,14 @@ def build_odkn_cmd(
             run_schema_index=run_schema_index,
             run_profile=run_profile,
         )
-    except (ValueError, FileNotFoundError, RuntimeError, KeyError, OSError) as exc:
+    except (
+        ValueError,
+        FileNotFoundError,
+        RuntimeError,
+        KeyError,
+        OSError,
+        csv.Error,
+    ) as exc:
         raise click.ClickException(str(exc)) from exc
 
     if as_json:

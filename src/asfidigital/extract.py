@@ -127,6 +127,10 @@ class ASFIRequestError(RuntimeError):
     """Raised when an ASFI API request fails after retries or returns invalid data."""
 
 
+class ASFICacheError(ASFIRequestError):
+    """Raised when a local raw JSON cache snapshot fails integrity verification."""
+
+
 @dataclass(frozen=True)
 class ExtractConfig:
     """Configuration for polite sequential ASFI API extraction."""
@@ -390,7 +394,15 @@ def extract_payload_items(payload: Any) -> list[dict[str, Any]]:
         raise ASFIRequestError(
             f"Unexpected ASFI response payload type: {type(payload).__name__}"
         )
-    return [item for item in items if isinstance(item, dict)]
+    if not all(isinstance(item, dict) for item in items):
+        bad_types = sorted(
+            {type(item).__name__ for item in items if not isinstance(item, dict)}
+        )
+        raise ASFIRequestError(
+            "Unexpected non-object element(s) in ASFI response payload: "
+            + ", ".join(bad_types)
+        )
+    return list(items)
 
 
 def sha256_file(path: Path) -> str:
@@ -722,6 +734,106 @@ def _write_tipos_csv(path: Path, items: Sequence[Mapping[str, Any]]) -> None:
             )
 
 
+def _validate_live_entidades_catalog(items: Sequence[Mapping[str, Any]]) -> list[int]:
+    """Validate live /api/v1/entidadesMercado records fail-fast and return sorted codEntidad IDs."""
+    if not items:
+        raise ASFIRequestError(
+            "ASFI entidadesMercado endpoint returned an empty catalog."
+        )
+    entidad_ids: set[int] = set()
+    for idx, row in enumerate(items):
+        missing = [k for k in ENTIDADES_RAW_FIELDNAMES if k not in row]
+        if missing:
+            raise ASFIRequestError(
+                f"Schema drift in ASFI entidadesMercado record #{idx}: "
+                f"missing required key(s) {', '.join(missing)}"
+            )
+        ent_id = _safe_int(row.get("codEntidad"))
+        if ent_id is None:
+            raise ASFIRequestError(
+                f"Invalid codEntidad in ASFI entidadesMercado record #{idx}: "
+                f"{row.get('codEntidad')!r}"
+            )
+        entidad_ids.add(ent_id)
+    return sorted(entidad_ids)
+
+
+def _validate_live_tipos_catalog(items: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Validate live /api/v1/puntosAtencion/tipos records fail-fast and return sorted cgrupo codes."""
+    if not items:
+        raise ASFIRequestError(
+            "ASFI puntosAtencion/tipos endpoint returned an empty catalog."
+        )
+    grupo_codes: set[str] = set()
+    for idx, row in enumerate(items):
+        missing = [k for k in TIPOS_RAW_FIELDNAMES if k not in row]
+        if missing:
+            raise ASFIRequestError(
+                f"Schema drift in ASFI puntosAtencion/tipos record #{idx}: "
+                f"missing required key(s) {', '.join(missing)}"
+            )
+        raw_grupo = row.get("cgrupo")
+        raw_codigo = row.get("ccodigo")
+        cgrupo = "" if _is_missing(raw_grupo) else str(raw_grupo).strip()
+        ccodigo = "" if _is_missing(raw_codigo) else str(raw_codigo).strip()
+        if not cgrupo:
+            raise ASFIRequestError(
+                f"Empty cgrupo in ASFI puntosAtencion/tipos record #{idx}."
+            )
+        if not ccodigo:
+            raise ASFIRequestError(
+                f"Empty ccodigo in ASFI puntosAtencion/tipos record #{idx}."
+            )
+        grupo_codes.add(cgrupo)
+    return sorted(grupo_codes)
+
+
+def _load_local_entidades_ids(path: Path) -> list[int]:
+    """Load and validate codEntidad IDs from a local entidades_mercado.csv catalog."""
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames or "codEntidad" not in reader.fieldnames:
+            raise ValueError(
+                f"Local entidades catalog {path} is missing required column 'codEntidad'."
+            )
+        entidad_ids: set[int] = set()
+        for row_num, row in enumerate(reader, start=2):
+            ent_id = _safe_int(row.get("codEntidad"))
+            if ent_id is None:
+                raise ValueError(
+                    f"Invalid codEntidad on row {row_num} of {path}: "
+                    f"{row.get('codEntidad')!r}"
+                )
+            entidad_ids.add(ent_id)
+    if not entidad_ids:
+        raise ValueError(
+            f"Local entidades catalog {path} contains no entity records."
+        )
+    return sorted(entidad_ids)
+
+
+def _load_local_grupo_codes(path: Path) -> list[str]:
+    """Load and validate cgrupo codes from a local puntosAtencion_tipos.csv catalog."""
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames or "cgrupo" not in reader.fieldnames:
+            raise ValueError(
+                f"Local tipos catalog {path} is missing required column 'cgrupo'."
+            )
+        grupo_codes: set[str] = set()
+        for row_num, row in enumerate(reader, start=2):
+            raw_grp = row.get("cgrupo")
+            grp = "" if raw_grp is None else str(raw_grp).strip()
+            if not grp:
+                raise ValueError(f"Empty cgrupo on row {row_num} of {path}.")
+            grupo_codes.add(grp)
+    if not grupo_codes:
+        raise ValueError(
+            f"Local tipos catalog {path} contains no PAF type records."
+        )
+    return sorted(grupo_codes)
+
+
 class ASFIExtractor:
     """Polite, sequential, cache-backed ASFI Digital API extractor."""
 
@@ -916,33 +1028,56 @@ class ASFIExtractor:
         )
         return manifest_path
 
-    def _read_cache_snapshot(self, cache_path: Path) -> list[dict[str, Any]]:
+    def _read_cache_snapshot(
+        self,
+        cache_path: Path,
+        *,
+        cod_dept: str,
+        cod_entidad: int,
+        cgrupo: str,
+    ) -> list[dict[str, Any]]:
         """Read and verify a cached combination snapshot fail-closed."""
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: {exc}"
             ) from exc
 
         if not isinstance(cached, dict):
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: "
                 f"expected JSON object, got {type(cached).__name__}"
+            )
+
+        expected_query = {
+            "cod_departamento": str(cod_dept),
+            "cod_entidad": int(cod_entidad),
+            "cgrupo": str(cgrupo),
+        }
+        cached_query = cached.get("query")
+        if (
+            not isinstance(cached_query, dict)
+            or isinstance(cached_query.get("cod_entidad"), bool)
+            or cached_query != expected_query
+        ):
+            raise ASFICacheError(
+                f"Cache integrity check failed for {cache_path}: "
+                f"query mismatch (expected {expected_query!r}, actual {cached_query!r})"
             )
 
         items = cached.get("items")
         if not isinstance(items, list) or not all(
             isinstance(item, dict) for item in items
         ):
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: "
                 "'items' must be a list of JSON objects"
             )
 
         expected_sha = cached.get("raw_sha256")
         if not isinstance(expected_sha, str) or len(expected_sha) != 64:
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: "
                 "missing or malformed 'raw_sha256'"
             )
@@ -956,14 +1091,14 @@ class ASFIExtractor:
                 allow_nan=False,
             ).encode("utf-8")
         except (TypeError, ValueError) as exc:
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: "
                 f"invalid items payload ({exc})"
             ) from exc
 
         actual_sha = hashlib.sha256(canonical_items).hexdigest()
         if expected_sha != actual_sha:
-            raise ASFIRequestError(
+            raise ASFICacheError(
                 f"Cache integrity check failed for {cache_path}: "
                 f"raw_sha256 mismatch (expected {expected_sha!r}, actual {actual_sha!r})"
             )
@@ -981,7 +1116,12 @@ class ASFIExtractor:
         cache_hit = False
 
         if self.config.use_cache and cache_path is not None and cache_path.is_file():
-            raw_items = self._read_cache_snapshot(cache_path)
+            raw_items = self._read_cache_snapshot(
+                cache_path,
+                cod_dept=cod_dept,
+                cod_entidad=cod_entidad,
+                cgrupo=cgrupo,
+            )
             cache_hit = True
         else:
             url = self._build_url(cod_dept, cod_entidad, cgrupo)
@@ -1043,19 +1183,10 @@ class ASFIExtractor:
         if entidades is not None:
             entidad_ids = sorted({int(e) for e in entidades})
         elif not need_fetch_entidades:
-            with entidades_csv.open("r", encoding="utf-8", newline="") as fh:
-                entidad_ids = sorted(
-                    {int(row["codEntidad"]) for row in csv.DictReader(fh)}
-                )
+            entidad_ids = _load_local_entidades_ids(entidades_csv)
         else:
             fetched_entidades = self.fetch_entidades()
-            entidad_ids = sorted(
-                {
-                    ent_id
-                    for row in fetched_entidades
-                    if (ent_id := _safe_int(row.get("codEntidad"))) is not None
-                }
-            )
+            entidad_ids = _validate_live_entidades_catalog(fetched_entidades)
 
         fetched_tipos: list[dict[str, Any]] | None = None
         if grupos is not None:
@@ -1064,19 +1195,10 @@ class ASFIExtractor:
                 raise ValueError("Grupo filter values must be non-empty strings.")
             grupo_codes = sorted(set(cleaned_grupos))
         elif not need_fetch_tipos:
-            with tipos_csv.open("r", encoding="utf-8", newline="") as fh:
-                grupo_codes = sorted(
-                    {row["cgrupo"].strip() for row in csv.DictReader(fh)}
-                )
+            grupo_codes = _load_local_grupo_codes(tipos_csv)
         else:
             fetched_tipos = self.fetch_tipos()
-            grupo_codes = sorted(
-                {
-                    grp
-                    for row in fetched_tipos
-                    if (grp := str(row.get("cgrupo", "")).strip())
-                }
-            )
+            grupo_codes = _validate_live_tipos_catalog(fetched_tipos)
 
         if departamentos is not None:
             cleaned_depts = [str(d).strip() for d in departamentos]
@@ -1123,7 +1245,7 @@ class ASFIExtractor:
                 items, was_cached = self.fetch_combination(
                     cod_dept, cod_entidad, cgrupo
                 )
-            except ASFIAuthError:
+            except (ASFIAuthError, ASFICacheError):
                 raise
             except ASFIRequestError as exc:
                 failed += 1
