@@ -1,0 +1,125 @@
+---
+import '../styles/editorial.css';
+import SearchDialog from '../components/SearchDialog.astro';
+
+export type EditorialRoute = '/' | '/mapa/' | '/entidades/' | '/directorio/' | '/datos/';
+
+interface Props {
+  title: string;
+  description?: string;
+  activeRoute?: EditorialRoute;
+}
+
+const {
+  title,
+  description = 'Explorador abierto de entidades financieras supervisadas y puntos de atención financiera en Bolivia.',
+  activeRoute,
+} = Astro.props;
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
+const primaryNav = [
+  { route: '/' as const, href: `${base}`, label: 'Resumen' },
+  { route: '/mapa/' as const, href: `${base}mapa/`, label: 'Mapa' },
+  { route: '/entidades/' as const, href: `${base}entidades/`, label: 'Entidades' },
+];
+
+const secondaryNav = [
+  { route: '/directorio/' as const, href: `${base}directorio/`, label: 'Directorio' },
+  { route: '/datos/' as const, href: `${base}datos/`, label: 'Datos' },
+];
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/png" href={`${base}logo.png`} />
+    <title>{title} · ASFI Digital</title>
+    <slot name="head" />
+  </head>
+  <body data-base={base}>
+    <a href="#contenido" class="skip-link visually-hidden">Ir al contenido</a>
+
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="site-brand" href={base}>
+          <img
+            class="site-brand-logo"
+            src={`${base}logo.png`}
+            width="28"
+            height="28"
+            alt=""
+            decoding="async"
+          />
+          <span>ASFI Digital</span>
+        </a>
+
+        <nav class="site-nav" aria-label="Principal">
+          <div class="nav-group">
+            {primaryNav.map((item) => (
+              <a
+                href={item.href}
+                aria-current={activeRoute === item.route ? 'page' : undefined}
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+          <span class="nav-divider" aria-hidden="true"></span>
+          <div class="nav-group">
+            {secondaryNav.map((item) => (
+              <a
+                href={item.href}
+                aria-current={activeRoute === item.route ? 'page' : undefined}
+              >
+                {item.label}
+              </a>
+            ))}
+          </div>
+        </nav>
+
+        <button
+          type="button"
+          class="search-trigger"
+          data-search-open
+          aria-haspopup="dialog"
+          aria-controls="editorial-search-dialog"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            aria-hidden="true"
+          >
+            <circle cx="7" cy="7" r="4.8"></circle>
+            <path d="M10.7 10.7L14 14" stroke-linecap="round"></path>
+          </svg>
+          <span>Buscar</span>
+          <kbd class="search-kbd" aria-hidden="true">⌘K</kbd>
+        </button>
+      </div>
+    </header>
+
+    <main class="site-main">
+      <slot />
+    </main>
+
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <span>
+          ASFI Digital Bolivia · Autoridad de Supervisión del Sistema Financiero (2011–2026)
+        </span>
+        <span>
+          <a href={`${base}mapa/`}>Mapa</a> · <a href={`${base}directorio/`}>Directorio</a> · <a href={`${base}datos/`}>Datos</a>
+        </span>
+      </div>
+    </footer>
+
+    <SearchDialog />
+  </body>
+</html>

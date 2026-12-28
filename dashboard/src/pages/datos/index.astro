@@ -1,0 +1,112 @@
+---
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+---
+
+<EditorialLayout
+  title="Datos"
+  activeRoute="/datos/"
+  description="Catálogo abierto de datos temáticos de ASFI Digital con vista previa interactiva y descargas locales en CSV, Parquet y GeoJSON."
+>
+  <PageHeader
+    eyebrow="Catálogo abierto · Descargas"
+    title="Datos"
+    subtitle="Explore los conjuntos temáticos de puntos de atención, entidades y modalidades, y descárguelos en formatos abiertos."
+    source="ASFI Digital (2011–2026)"
+  />
+
+  <section class="card editorial-section" aria-labelledby="datos-tablas-title">
+    <div class="card-header">
+      <h2 id="datos-tablas-title">Tablas</h2>
+      <p id="datos-active-meta" class="card-subtitle">Seleccione un conjunto de datos</p>
+    </div>
+
+    <div
+      id="datos-tablist"
+      class="editorial-tabs"
+      role="tablist"
+      aria-label="Conjuntos de datos"
+    >
+      <button
+        type="button"
+        id="tab-puntos"
+        class="tab-btn"
+        role="tab"
+        aria-selected="true"
+        tabindex="0"
+        data-dataset-slug="puntos"
+      >
+        Puntos
+      </button>
+      <button
+        type="button"
+        id="tab-entidades"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        tabindex="-1"
+        data-dataset-slug="entidades"
+      >
+        Entidades
+      </button>
+      <button
+        type="button"
+        id="tab-tipos"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        tabindex="-1"
+        data-dataset-slug="tipos"
+      >
+        Tipos
+      </button>
+    </div>
+
+    <search aria-label="Filtrar tabla" class="controls-bar">
+      <div class="control-group is-wide">
+        <label for="datos-filter-input">Filtrar registros</label>
+        <input
+          id="datos-filter-input"
+          class="editorial-input"
+          type="search"
+          placeholder="Escriba una entidad, departamento, tipo o dirección..."
+          autocomplete="off"
+        />
+      </div>
+
+      <button type="button" id="datos-clear" class="editorial-btn">Limpiar</button>
+
+      <div id="datos-active-downloads" class="download-actions"></div>
+    </search>
+
+    <p id="datos-status" class="controls-status" role="status" aria-live="polite" style="margin-bottom: 12px;">
+      Cargando catálogo...
+    </p>
+
+    <div
+      id="datos-tabpanel"
+      role="tabpanel"
+      aria-labelledby="tab-puntos"
+      aria-busy="true"
+    ></div>
+
+    <p class="card-footer-note">
+      <span>
+        La vista previa muestra columnas seleccionadas con etiquetas claras en español; los archivos descargables conservan todos los campos del registro completo.
+      </span>
+    </p>
+  </section>
+
+  <section class="card deferred-section" aria-labelledby="datos-descargas-title">
+    <div class="card-header">
+      <h2 id="datos-descargas-title">Descargas</h2>
+      <p class="card-subtitle">Archivos abiertos disponibles directamente sin conexión externa</p>
+    </div>
+    <div id="datos-downloads-list" class="downloads-list" aria-busy="true"></div>
+  </section>
+</EditorialLayout>
+
+<script>
+  import { mountDatos } from '../../ojs/datos.ojs.js';
+  mountDatos();
+</script>

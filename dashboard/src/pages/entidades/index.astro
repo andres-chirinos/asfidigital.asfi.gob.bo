@@ -1,0 +1,149 @@
+---
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import KpiStrip from '../../components/KpiStrip.astro';
+import fs from 'node:fs';
+import path from 'node:path';
+
+let summary = null;
+try {
+  const summaryPath = path.resolve(process.cwd(), 'public/data/summary.json');
+  summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+} catch {
+  summary = null;
+}
+
+const fmtInt = (n: number | undefined, fallback: string) =>
+  typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('es-BO') : fallback;
+
+const kpis = summary?.kpis;
+const kpiItems = [
+  {
+    label: 'Entidades registradas',
+    value: fmtInt(kpis?.totalEntities, '344'),
+    note: 'Registro vigente en ASFI',
+    tone: 'accent' as const,
+  },
+  {
+    label: 'Tipos de entidad',
+    value: fmtInt(kpis?.entityTypes, '18'),
+    note: 'Categorías supervisadas',
+  },
+  {
+    label: 'Con puntos en territorio',
+    value: fmtInt(kpis?.entitiesWithPafs, '282'),
+    note: '82,0% con atención física',
+  },
+  {
+    label: 'Sin puntos físicos',
+    value: fmtInt(kpis?.entitiesWithoutPafs, '62'),
+    note: 'Fondos y operación centralizada',
+    tone: 'warn' as const,
+  },
+];
+---
+
+<EditorialLayout
+  title="Entidades"
+  activeRoute="/entidades/"
+  description="Ranking, categorías y detalle de las 344 entidades financieras supervisadas por ASFI en Bolivia."
+>
+  <PageHeader
+    eyebrow="Sistema financiero · 344 entidades"
+    title="Entidades"
+    subtitle="Explore las 344 entidades supervisadas, sus 18 categorías institucionales y su cobertura territorial."
+    source="ASFI Digital (2011–2026)"
+  />
+
+  <KpiStrip items={kpiItems} ariaLabel="Indicadores de entidades" />
+
+  <section class="card controls-card" aria-labelledby="ent-filtros-title">
+    <div class="card-header">
+      <h2 id="ent-filtros-title">Filtros</h2>
+      <p id="ent-status" class="controls-status" role="status" aria-live="polite">
+        Cargando entidades...
+      </p>
+    </div>
+
+    <search aria-label="Filtros de entidades" class="controls-bar">
+      <div class="control-group is-wide">
+        <label for="ent-tipo">Tipo de entidad</label>
+        <select id="ent-tipo" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="ent-depto">Departamento</label>
+        <select id="ent-depto" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="ent-cobertura">Cobertura</label>
+        <select id="ent-cobertura" class="editorial-select">
+          <option value="">Todas</option>
+          <option value="con-puntos">Con puntos en territorio</option>
+          <option value="sin-puntos">Sin puntos físicos</option>
+        </select>
+      </div>
+
+      <div class="control-group is-wide">
+        <label for="ent-texto">Buscar</label>
+        <input
+          id="ent-texto"
+          class="editorial-input"
+          type="search"
+          placeholder="Nombre, sigla o categoría..."
+          autocomplete="off"
+        />
+      </div>
+
+      <button type="button" id="ent-clear" class="editorial-btn">Limpiar</button>
+    </search>
+  </section>
+
+  <div class="editorial-grid">
+    <section class="card span-6" aria-labelledby="ent-principales-title">
+      <div class="card-header">
+        <h2 id="ent-principales-title">Principales</h2>
+        <p class="card-subtitle">Entidades con mayor número de puntos según filtros</p>
+      </div>
+      <div id="ent-top-chart" class="ojs-chart" aria-busy="true"></div>
+    </section>
+
+    <section class="card span-6" aria-labelledby="ent-categorias-title">
+      <div class="card-header">
+        <h2 id="ent-categorias-title">Categorías</h2>
+        <p class="card-subtitle">Cantidad de entidades por tipo institucional</p>
+      </div>
+      <div id="ent-types-chart" class="ojs-chart" aria-busy="true"></div>
+    </section>
+
+    <section class="card span-12" id="ent-detail-card" aria-labelledby="ent-detalle-title">
+      <div class="card-header">
+        <h2 id="ent-detalle-title">Detalle</h2>
+        <p class="card-subtitle">Seleccione una fila del listado para inspeccionar su cobertura</p>
+      </div>
+      <div id="ent-detail">
+        <p class="card-note">
+          Haga clic en cualquier entidad del listado para consultar su presencia departamental y enlaces directos.
+        </p>
+      </div>
+    </section>
+
+    <section class="card span-12 deferred-section" aria-labelledby="ent-listado-title">
+      <div class="card-header">
+        <h2 id="ent-listado-title">Listado</h2>
+        <p class="card-subtitle">Tabla ordenable de entidades supervisadas</p>
+      </div>
+      <div id="ent-table" aria-busy="true"></div>
+    </section>
+  </div>
+</EditorialLayout>
+
+<script>
+  import { mountEntidades } from '../../ojs/entidades.ojs.js';
+  mountEntidades();
+</script>
