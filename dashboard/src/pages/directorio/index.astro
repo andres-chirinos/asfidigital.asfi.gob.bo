@@ -1,0 +1,87 @@
+---
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+---
+
+<EditorialLayout
+  title="Directorio"
+  activeRoute="/directorio/"
+  description="Directorio filtrable y ordenable de los 11.814 puntos de atención financiera con dirección, teléfono y horarios."
+>
+  <PageHeader
+    eyebrow="Red nacional · 11.814 puntos"
+    title="Directorio"
+    subtitle="Busque, filtre y ordene todos los puntos de atención financiera de Bolivia con dirección, teléfono y horarios."
+    source="ASFI Digital (2011–2026)"
+  />
+
+  <section class="card controls-card" aria-labelledby="dir-filtros-title">
+    <div class="card-header">
+      <h2 id="dir-filtros-title">Filtros</h2>
+      <p id="dir-status" class="controls-status" role="status" aria-live="polite">
+        Cargando directorio...
+      </p>
+    </div>
+
+    <search aria-label="Filtros del directorio" class="controls-bar">
+      <div class="control-group">
+        <label for="dir-depto">Departamento</label>
+        <select id="dir-depto" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group is-wide">
+        <label for="dir-entidad">Entidad</label>
+        <select id="dir-entidad" class="editorial-select">
+          <option value="">Todas</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="dir-grupo">Grupo</label>
+        <select id="dir-grupo" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="dir-tipo">Tipo</label>
+        <select id="dir-tipo" class="editorial-select">
+          <option value="">Todos</option>
+        </select>
+      </div>
+
+      <div class="control-group is-wide">
+        <label for="dir-texto">Buscar</label>
+        <input
+          id="dir-texto"
+          class="editorial-input"
+          type="search"
+          placeholder="Entidad, dirección, teléfono o horario..."
+          autocomplete="off"
+        />
+      </div>
+
+      <label class="control-check" for="dir-activos">
+        <input id="dir-activos" type="checkbox" checked />
+        <span>Solo activos</span>
+      </label>
+
+      <button type="button" id="dir-clear" class="editorial-btn">Limpiar</button>
+    </search>
+  </section>
+
+  <section class="card" aria-labelledby="dir-puntos-title">
+    <div class="card-header">
+      <h2 id="dir-puntos-title">Puntos</h2>
+      <p class="card-subtitle">50 registros por página con ordenamiento en español</p>
+    </div>
+    <div id="dir-table" aria-busy="true"></div>
+  </section>
+</EditorialLayout>
+
+<script>
+  import { mountDirectorio } from '../../ojs/directorio.ojs.js';
+  mountDirectorio();
+</script>
