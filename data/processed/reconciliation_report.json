@@ -1,0 +1,801 @@
+{
+  "schema_version": "1.0",
+  "bolivia_bbox": {
+    "lat_min": -23.0,
+    "lat_max": -9.5,
+    "lon_min": -70.0,
+    "lon_max": -57.0
+  },
+  "temporal_coverage": {
+    "min_fecha_modificacion": "2011-10-13T16:01:00Z",
+    "max_fecha_modificacion": "2026-04-02T22:34:38Z"
+  },
+  "inputs": {
+    "entidades_mercado": {
+      "path": "data/raw/entidades_mercado.csv",
+      "rows": 344,
+      "byte_size": 51619,
+      "sha256": "a63dd6df1e8a783e25dfa1dbdf7a8f491dbe877fdd11806cc8d4a2396d737334"
+    },
+    "puntos_atencion_raw": {
+      "path": "data/raw/puntosAtencion_busqueda_completo.csv",
+      "rows": 11828,
+      "byte_size": 11988359,
+      "sha256": "e468941916847b73ba7f31da8c452bc61864fc673dfe98838fa27aedbb366bf1"
+    },
+    "tipos_punto_atencion": {
+      "path": "data/raw/puntosAtencion_tipos.csv",
+      "rows": 31,
+      "byte_size": 2961,
+      "sha256": "e96e83ca3fa19ce3d4a933c3329d314b9db6d115954727f7bc1f9f4bcd53914c"
+    }
+  },
+  "outputs": {
+    "entidades_mercado.csv": {
+      "path": "data/processed/entidades_mercado.csv",
+      "rows_or_features": 344,
+      "byte_size": 30400,
+      "sha256": "07881abc08429e60c05b069c8bd0d531fa4badafc7ef89e28137685e0bf61e9c"
+    },
+    "entidades_mercado.parquet": {
+      "path": "data/processed/entidades_mercado.parquet",
+      "rows_or_features": 344,
+      "byte_size": 11485,
+      "sha256": "5dc357f110eeefdaf6759e67a8860e0aa75729c9bc881113e30164df9b4bd63c"
+    },
+    "puntos_atencion.csv": {
+      "path": "data/processed/puntos_atencion.csv",
+      "rows_or_features": 11814,
+      "byte_size": 6659097,
+      "sha256": "f5b8e2904d548384cbba3fec07668c1eaba629e79923c17dee2618d27391b476"
+    },
+    "puntos_atencion.geojson": {
+      "path": "data/processed/puntos_atencion.geojson",
+      "rows_or_features": 11807,
+      "byte_size": 10505639,
+      "sha256": "7a4a48999bf6662cf8053fbd79d6de236c1cee36d9414709d612ace409f9ce6d"
+    },
+    "puntos_atencion.parquet": {
+      "path": "data/processed/puntos_atencion.parquet",
+      "rows_or_features": 11814,
+      "byte_size": 1303983,
+      "sha256": "3879c8455ab697df8d677cfd82b434de0f302dc8cfac927ae89a3d54e9be6912"
+    },
+    "tipos_punto_atencion.csv": {
+      "path": "data/processed/tipos_punto_atencion.csv",
+      "rows_or_features": 31,
+      "byte_size": 2961,
+      "sha256": "5af3f2a6b82f2b5996b85f6d75ec2c5d2b31ada3cc887c4376e356b42fa9c758"
+    },
+    "tipos_punto_atencion.parquet": {
+      "path": "data/processed/tipos_punto_atencion.parquet",
+      "rows_or_features": 31,
+      "byte_size": 2725,
+      "sha256": "6a87a063574dfe0afdc691b8497692b17b54d8ede0a873a3effb9b388d8c82c6"
+    }
+  },
+  "deduplication": {
+    "rule": "codigoEntidad == cod_entidad AND cgrupo == tipos[ctipoSucursal.strip()].cgrupo",
+    "raw_rows": 11828,
+    "kept_rows": 11814,
+    "dropped_rows": 14,
+    "ties": 0,
+    "remaining_mismatches": 0,
+    "dropped_details": [
+      {
+        "codigoPAF": 1634,
+        "codigoEntidad": 50,
+        "ctipoSucursal": "S02",
+        "expected_cgrupo": "SU",
+        "differing_columns": [
+          "cgrupo"
+        ],
+        "reason": "cgrupo (OE) != expected_cgrupo (SU)",
+        "kept": {
+          "raw_row_index": 4748,
+          "cod_entidad": 50,
+          "cgrupo": "SU"
+        },
+        "dropped": {
+          "raw_row_index": 4747,
+          "cod_entidad": 50,
+          "cgrupo": "OE"
+        }
+      },
+      {
+        "codigoPAF": 18246,
+        "codigoEntidad": 181,
+        "ctipoSucursal": "S03",
+        "expected_cgrupo": "AF",
+        "differing_columns": [
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (182) != codigoEntidad (181)",
+        "kept": {
+          "raw_row_index": 441,
+          "cod_entidad": 181,
+          "cgrupo": "AF"
+        },
+        "dropped": {
+          "raw_row_index": 442,
+          "cod_entidad": 182,
+          "cgrupo": "AF"
+        }
+      },
+      {
+        "codigoPAF": 19515,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2578,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2589,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 20780,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2580,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2591,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 20782,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2581,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2592,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 21008,
+        "codigoEntidad": 50,
+        "ctipoSucursal": "S02",
+        "expected_cgrupo": "SU",
+        "differing_columns": [
+          "cgrupo"
+        ],
+        "reason": "cgrupo (CA) != expected_cgrupo (SU)",
+        "kept": {
+          "raw_row_index": 2761,
+          "cod_entidad": 50,
+          "cgrupo": "SU"
+        },
+        "dropped": {
+          "raw_row_index": 2762,
+          "cod_entidad": 50,
+          "cgrupo": "CA"
+        }
+      },
+      {
+        "codigoPAF": 21091,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2582,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2593,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 21154,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2579,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2590,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 23351,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2572,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2583,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 23352,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2573,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2584,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 23745,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2574,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2585,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 29616,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2575,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2586,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 36990,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2576,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2587,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      },
+      {
+        "codigoPAF": 36991,
+        "codigoEntidad": 19,
+        "ctipoSucursal": "S04",
+        "expected_cgrupo": "VC",
+        "differing_columns": [
+          "cgrupo",
+          "cod_entidad"
+        ],
+        "reason": "cod_entidad (20) != codigoEntidad (19); cgrupo (SU) != expected_cgrupo (VC)",
+        "kept": {
+          "raw_row_index": 2577,
+          "cod_entidad": 19,
+          "cgrupo": "VC"
+        },
+        "dropped": {
+          "raw_row_index": 2588,
+          "cod_entidad": 20,
+          "cgrupo": "SU"
+        }
+      }
+    ]
+  },
+  "coordinates": {
+    "total_rows": 11814,
+    "valid_native_rows": 11774,
+    "repaired_rows": 33,
+    "quarantined_rows": 7,
+    "mappable_bolivia_rows": 11807,
+    "repaired_details": [
+      {
+        "codigoPAF": 19705,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 18.4958333,
+        "longitud_raw": 63.1440972222222,
+        "latitud": -18.4958333,
+        "longitud": -63.1440972222222
+      },
+      {
+        "codigoPAF": 19707,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.7844583,
+        "longitud_raw": 63.1764777777777,
+        "latitud": -17.7844583,
+        "longitud": -63.1764777777777
+      },
+      {
+        "codigoPAF": 19708,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.7712889,
+        "longitud_raw": 63.1254972222222,
+        "latitud": -17.7712889,
+        "longitud": -63.1254972222222
+      },
+      {
+        "codigoPAF": 19709,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 16.9103444,
+        "longitud_raw": 62.6194027777777,
+        "latitud": -16.9103444,
+        "longitud": -62.6194027777777
+      },
+      {
+        "codigoPAF": 19710,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.768225,
+        "longitud_raw": 63.1640499999999,
+        "latitud": -17.768225,
+        "longitud": -63.1640499999999
+      },
+      {
+        "codigoPAF": 19712,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.7949417,
+        "longitud_raw": 63.2063333333333,
+        "latitud": -17.7949417,
+        "longitud": -63.2063333333333
+      },
+      {
+        "codigoPAF": 19713,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 18.9642611,
+        "longitud_raw": 57.7971388888888,
+        "latitud": -18.9642611,
+        "longitud": -57.7971388888888
+      },
+      {
+        "codigoPAF": 19715,
+        "codigoEntidad": 191,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.3451833,
+        "longitud_raw": 63.2533111111111,
+        "latitud": -17.3451833,
+        "longitud": -63.2533111111111
+      },
+      {
+        "codigoPAF": 19717,
+        "codigoEntidad": 191,
+        "cod_departamento": "3",
+        "departamento": "Cochabamba",
+        "latitud_raw": 17.4123444,
+        "longitud_raw": 66.1527694444444,
+        "latitud": -17.4123444,
+        "longitud": -66.1527694444444
+      },
+      {
+        "codigoPAF": 19721,
+        "codigoEntidad": 191,
+        "cod_departamento": "3",
+        "departamento": "Cochabamba",
+        "latitud_raw": 17.4029194,
+        "longitud_raw": 66.0380361111111,
+        "latitud": -17.4029194,
+        "longitud": -66.0380361111111
+      },
+      {
+        "codigoPAF": 19722,
+        "codigoEntidad": 191,
+        "cod_departamento": "4",
+        "departamento": "Oruro",
+        "latitud_raw": 17.97065,
+        "longitud_raw": 67.1052166666666,
+        "latitud": -17.97065,
+        "longitud": -67.1052166666666
+      },
+      {
+        "codigoPAF": 19723,
+        "codigoEntidad": 191,
+        "cod_departamento": "4",
+        "departamento": "Oruro",
+        "latitud_raw": 17.950075,
+        "longitud_raw": 67.1118555555555,
+        "latitud": -17.950075,
+        "longitud": -67.1118555555555
+      },
+      {
+        "codigoPAF": 19724,
+        "codigoEntidad": 191,
+        "cod_departamento": "4",
+        "departamento": "Oruro",
+        "latitud_raw": 17.9706528,
+        "longitud_raw": 67.1052277777777,
+        "latitud": -17.9706528,
+        "longitud": -67.1052277777777
+      },
+      {
+        "codigoPAF": 19725,
+        "codigoEntidad": 191,
+        "cod_departamento": "4",
+        "departamento": "Oruro",
+        "latitud_raw": 17.9637167,
+        "longitud_raw": 67.1077277777777,
+        "latitud": -17.9637167,
+        "longitud": -67.1077277777777
+      },
+      {
+        "codigoPAF": 19726,
+        "codigoEntidad": 191,
+        "cod_departamento": "4",
+        "departamento": "Oruro",
+        "latitud_raw": 17.980175,
+        "longitud_raw": 67.1270361111111,
+        "latitud": -17.980175,
+        "longitud": -67.1270361111111
+      },
+      {
+        "codigoPAF": 19728,
+        "codigoEntidad": 191,
+        "cod_departamento": "5",
+        "departamento": "Potosí",
+        "latitud_raw": 19.5800583,
+        "longitud_raw": 65.7550416666666,
+        "latitud": -19.5800583,
+        "longitud": -65.7550416666666
+      },
+      {
+        "codigoPAF": 19729,
+        "codigoEntidad": 191,
+        "cod_departamento": "5",
+        "departamento": "Potosí",
+        "latitud_raw": 19.5800583,
+        "longitud_raw": 65.7550305555555,
+        "latitud": -19.5800583,
+        "longitud": -65.7550305555555
+      },
+      {
+        "codigoPAF": 19730,
+        "codigoEntidad": 191,
+        "cod_departamento": "5",
+        "departamento": "Potosí",
+        "latitud_raw": 20.4617167,
+        "longitud_raw": 66.8244555555555,
+        "latitud": -20.4617167,
+        "longitud": -66.8244555555555
+      },
+      {
+        "codigoPAF": 19731,
+        "codigoEntidad": 191,
+        "cod_departamento": "1",
+        "departamento": "Chuquisaca",
+        "latitud_raw": 19.0288917,
+        "longitud_raw": 65.2569055555555,
+        "latitud": -19.0288917,
+        "longitud": -65.2569055555555
+      },
+      {
+        "codigoPAF": 19733,
+        "codigoEntidad": 191,
+        "cod_departamento": "1",
+        "departamento": "Chuquisaca",
+        "latitud_raw": 19.0288944,
+        "longitud_raw": 65.2568944444444,
+        "latitud": -19.0288944,
+        "longitud": -65.2568944444444
+      },
+      {
+        "codigoPAF": 19737,
+        "codigoEntidad": 191,
+        "cod_departamento": "8",
+        "departamento": "Beni",
+        "latitud_raw": 14.8310028,
+        "longitud_raw": 66.8975527777777,
+        "latitud": -14.8310028,
+        "longitud": -66.8975527777777
+      },
+      {
+        "codigoPAF": 19738,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4796056,
+        "longitud_raw": 68.1216555555555,
+        "latitud": -16.4796056,
+        "longitud": -68.1216555555555
+      },
+      {
+        "codigoPAF": 19739,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4877889,
+        "longitud_raw": 68.1723194444444,
+        "latitud": -16.4877889,
+        "longitud": -68.1723194444444
+      },
+      {
+        "codigoPAF": 19740,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.5030444,
+        "longitud_raw": 68.1672916666666,
+        "latitud": -16.5030444,
+        "longitud": -68.1672916666666
+      },
+      {
+        "codigoPAF": 19741,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4959444,
+        "longitud_raw": 68.1911361111111,
+        "latitud": -16.4959444,
+        "longitud": -68.1911361111111
+      },
+      {
+        "codigoPAF": 19742,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4907139,
+        "longitud_raw": 68.2110416666666,
+        "latitud": -16.4907139,
+        "longitud": -68.2110416666666
+      },
+      {
+        "codigoPAF": 19744,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.57795,
+        "longitud_raw": 68.1851638888889,
+        "latitud": -16.57795,
+        "longitud": -68.1851638888889
+      },
+      {
+        "codigoPAF": 19745,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.5334444,
+        "longitud_raw": 68.1920888888888,
+        "latitud": -16.5334444,
+        "longitud": -68.1920888888888
+      },
+      {
+        "codigoPAF": 19749,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4796056,
+        "longitud_raw": 68.1216555555555,
+        "latitud": -16.4796056,
+        "longitud": -68.1216555555555
+      },
+      {
+        "codigoPAF": 19750,
+        "codigoEntidad": 191,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": 16.4960722,
+        "longitud_raw": 68.1167249999999,
+        "latitud": -16.4960722,
+        "longitud": -68.1167249999999
+      },
+      {
+        "codigoPAF": 19752,
+        "codigoEntidad": 191,
+        "cod_departamento": "6",
+        "departamento": "Tarija",
+        "latitud_raw": 22.4356507565979,
+        "longitud_raw": 64.2034659830728,
+        "latitud": -22.4356507565979,
+        "longitud": -64.2034659830728
+      },
+      {
+        "codigoPAF": 19754,
+        "codigoEntidad": 191,
+        "cod_departamento": "6",
+        "departamento": "Tarija",
+        "latitud_raw": 21.5219583,
+        "longitud_raw": 64.7421027777777,
+        "latitud": -21.5219583,
+        "longitud": -64.7421027777777
+      },
+      {
+        "codigoPAF": 31671,
+        "codigoEntidad": 1245,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 17.60398581,
+        "longitud_raw": 63.13722696,
+        "latitud": -17.60398581,
+        "longitud": -63.13722696
+      }
+    ],
+    "quarantined_details": [
+      {
+        "codigoPAF": 17885,
+        "codigoEntidad": 2843,
+        "cod_departamento": "1",
+        "departamento": "Chuquisaca",
+        "latitud_raw": -26.8539366,
+        "longitud_raw": -65.214972,
+        "html_direccion": "Calle Ayacucho N 150"
+      },
+      {
+        "codigoPAF": 19355,
+        "codigoEntidad": 3,
+        "cod_departamento": "2",
+        "departamento": "La Paz",
+        "latitud_raw": -16.034725549293753,
+        "longitud_raw": -70.0214874267578,
+        "html_direccion": "PLAZA PRINCIPAL ENTRE CALLES 12 Y 13 S/N"
+      },
+      {
+        "codigoPAF": 21218,
+        "codigoEntidad": 19,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 36.97415138537378,
+        "longitud_raw": -122.026290188855,
+        "html_direccion": "Av. Hernando Sanabria # 3010, esquina 3er Anillo interno, Barrio 25 de diciembre, UV ET18 Mza 1, diagonal al Mercado 4 de Noviembre."
+      },
+      {
+        "codigoPAF": 21646,
+        "codigoEntidad": 19,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 36.9865877,
+        "longitud_raw": -122.0019567,
+        "html_direccion": "Carretera al Norte km 9, entrando por Av. San Juan, Calle 2 # 9070, UV 343, MZA 013"
+      },
+      {
+        "codigoPAF": 34102,
+        "codigoEntidad": 3,
+        "cod_departamento": "9",
+        "departamento": "Pando",
+        "latitud_raw": -34.7212836,
+        "longitud_raw": -55.9600535,
+        "html_direccion": "AV/ PRINCIPAL DE BOLPEBRA S/N, COMUNIDAD SAN PEDRO DE BOLPEBRA"
+      },
+      {
+        "codigoPAF": 37085,
+        "codigoEntidad": 7,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 14.6225375,
+        "longitud_raw": -86.9629219,
+        "html_direccion": "Calle Chiquitos S/N Barrio Casco viejo Esq calle comercio, a una cuadra del mercado 31 de julio"
+      },
+      {
+        "codigoPAF": 37089,
+        "codigoEntidad": 7,
+        "cod_departamento": "7",
+        "departamento": "Santa Cruz",
+        "latitud_raw": 9.9570125,
+        "longitud_raw": -84.4334844,
+        "html_direccion": "Av. Santa Cruz,S/N, Comunidad san Isidro,entre calle simon Bolivar, Zona Municipio de Comarapa"
+      }
+    ]
+  },
+  "normalization": {
+    "ctipo_sucursal_trimmed_rows": 11814,
+    "tentidad_sigla_trimmed_rows": 16,
+    "entidades_sigla_trimmed_rows": 19,
+    "departamento_accent_repaired_rows": 602,
+    "tipo_entidad_parsed_rows": 344,
+    "tipo_entidad_parse_errors": 0,
+    "contenido_html_dropped": true,
+    "embedded_crlf_eliminated": 3986,
+    "cod_entidad_redundant_dropped": true,
+    "html_telefono_null_rows": 5771
+  },
+  "parity_checks": {
+    "puntos_atencion_csv_parquet_match": true,
+    "entidades_mercado_csv_parquet_match": true,
+    "tipos_punto_atencion_csv_parquet_match": true,
+    "geojson_feature_count_matches_mappable": true,
+    "all_csv_bom_free_lf": true
+  }
+}

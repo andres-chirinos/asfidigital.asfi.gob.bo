@@ -1,0 +1,59 @@
+{
+  "fields": [
+    {
+      "name": "code",
+      "type": "string",
+      "description": "Código oficial de grupo funcional de PAF.",
+      "constraints": {
+        "required": true,
+        "enum": [
+          "AF",
+          "AM",
+          "CA",
+          "OC",
+          "OE",
+          "SU",
+          "VC"
+        ]
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "description": "Denominación oficial del grupo funcional.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_from",
+      "type": "date",
+      "description": "Inicio inclusivo de vigencia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_to",
+      "type": "date",
+      "description": "Fin exclusivo de vigencia; vacío indica vigente.",
+      "constraints": {
+        "required": false
+      }
+    },
+    {
+      "name": "notes",
+      "type": "string",
+      "description": "Notas de curaduría.",
+      "constraints": {
+        "required": false
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "code"
+  ]
+}

@@ -1,0 +1,10 @@
+code,label,sigla_ine,iso_3166_2,ine_code,capital,wikidata_qid,wikidata_uri,valid_from,valid_to,notes
+1,Chuquisaca,CHQ,BO-H,01,Sucre,Q235110,http://www.wikidata.org/entity/Q235110,2011-10-13,,QID verificado en Wikidata (Q235110); corrige duplicado histórico de mesh.yml.
+2,La Paz,LPZ,BO-L,02,La Paz,Q272784,http://www.wikidata.org/entity/Q272784,2011-10-13,,
+3,Cochabamba,CBB,BO-C,03,Cochabamba,Q233917,http://www.wikidata.org/entity/Q233917,2011-10-13,,
+4,Oruro,ORU,BO-O,04,Oruro,Q1061368,http://www.wikidata.org/entity/Q1061368,2011-10-13,,
+5,Potosí,PTS,BO-P,05,Potosí,Q238079,http://www.wikidata.org/entity/Q238079,2011-10-13,,En los datos crudos figura sin tilde (Potosi); normalizado preservando departamento_raw.
+6,Tarija,TJA,BO-T,06,Tarija,Q233933,http://www.wikidata.org/entity/Q233933,2011-10-13,,
+7,Santa Cruz,SCZ,BO-S,07,Santa Cruz de la Sierra,Q235106,http://www.wikidata.org/entity/Q235106,2011-10-13,,QID verificado en Wikidata (Q235106).
+8,Beni,BEN,BO-B,08,Trinidad,Q233169,http://www.wikidata.org/entity/Q233169,2011-10-13,,
+9,Pando,PND,BO-N,09,Cobija,Q235362,http://www.wikidata.org/entity/Q235362,2011-10-13,,

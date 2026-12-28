@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "asfidigital"
+version = "0.1.0"
+description = "Reproducible data pipeline and ODKN v0.4 knowledge package builder for ASFI Digital Bolivia financial attention points."
+requires-python = ">=3.11"
+license = { text = "CC-BY-4.0" }
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "click>=8.1",
+    "duckdb>=1.1",
+    "httpx>=0.27",
+    "pyarrow>=18.0",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+asfidigital = "asfidigital.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "odkn @ https://github.com/andres-chirinos/odkn/releases/download/odkn-py-v0.5.0/odkn-0.5.0-py3-none-any.whl",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/asfidigital"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

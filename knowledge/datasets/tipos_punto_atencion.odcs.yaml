@@ -1,0 +1,52 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: asfidigital-tipos-punto-atencion
+name: Catálogo de Tipos de Punto de Atención Financiera
+version: 1.0.0
+status: active
+domain: sistema-financiero-bolivia
+dataProduct: asfidigital-asfi-gob-bo
+description:
+  purpose: Nomenclatura oficial de subtipos y grupos funcionales de puntos de atención financiera definidos
+    por ASFI.
+  limitations: Corte estático reconciliado (2026-04-04) del portal público ASFI Digital; no sustituye
+    certificados regulatorios en tiempo real.
+  usage: Consumo analítico, geoespacial e interoperabilidad DataMesh bajo licencia CC-BY-4.0 (TLP:CLEAR).
+schema:
+- name: tipos_punto_atencion
+  physicalType: csv
+  description: Nomenclatura oficial de subtipos y grupos funcionales de puntos de atención financiera
+    definidos por ASFI.
+  properties:
+  - name: cgrupo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código del grupo funcional de punto de atención financiera.
+  - name: desGrupo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Nombre descriptivo del grupo funcional de punto de atención.
+  - name: ccodigo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código único del subtipo de punto de atención financiera (clave primaria, p. ej. C01,
+      S03).
+  - name: tnombre
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Nombre corto oficial del subtipo de punto de atención.
+  - name: tdescripcion
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Descripción normativa completa del subtipo de punto de atención.
+slaProperties:
+- property: freshness
+  value: 90
+  unit: days
+  driver: analytics
+  description: Actualización periódica por corte reproducible desde asfidigital.asfi.gob.bo.

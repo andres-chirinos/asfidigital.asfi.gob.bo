@@ -1,0 +1,18 @@
+{
+  "schema_version": "0.4",
+  "concept_id": "classifications/departamentos_asfi",
+  "resources": [
+    {
+      "id": "departamentos-asfi-csv",
+      "access_kind": "tabular-descriptor",
+      "distribution_ref": "classifications/departamentos_asfi.csv",
+      "contract_ref": "classifications/departamentos_asfi.schema.json",
+      "connector_id": "duckdb-tabular",
+      "capabilities": [
+        "read",
+        "filter"
+      ],
+      "max_bytes_hint": 1048576
+    }
+  ]
+}

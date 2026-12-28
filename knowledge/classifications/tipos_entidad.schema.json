@@ -1,0 +1,75 @@
+{
+  "fields": [
+    {
+      "name": "code",
+      "type": "string",
+      "description": "Código alfanumérico oficial del tipo de entidad (patrón T###).",
+      "constraints": {
+        "required": true,
+        "pattern": "^T\\d{3}$"
+      }
+    },
+    {
+      "name": "centidad_tipo",
+      "type": "integer",
+      "description": "Identificador numérico equivalente al campo centidadTipo.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "description": "Nombre oficial del tipo de entidad financiera.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "estado",
+      "type": "string",
+      "description": "Estado del registro en el catálogo ASFI.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "vigente",
+      "type": "boolean",
+      "description": "Indicador booleano de vigencia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_from",
+      "type": "date",
+      "description": "Inicio inclusivo de vigencia.",
+      "constraints": {
+        "required": true
+      }
+    },
+    {
+      "name": "valid_to",
+      "type": "date",
+      "description": "Fin exclusivo de vigencia; vacío indica vigente.",
+      "constraints": {
+        "required": false
+      }
+    },
+    {
+      "name": "notes",
+      "type": "string",
+      "description": "Notas de curaduría.",
+      "constraints": {
+        "required": false
+      }
+    }
+  ],
+  "missingValues": [
+    ""
+  ],
+  "primaryKey": [
+    "code"
+  ]
+}

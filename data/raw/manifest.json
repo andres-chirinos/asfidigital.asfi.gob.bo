@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0",
+  "source_portal": "https://asfidigital.asfi.gob.bo/",
+  "api_endpoint": "https://asfidigitalapi.asfi.gob.bo/api/v1/puntosAtencion/busqueda/{cod_departamento}/{cod_entidad}/{cgrupo}",
+  "snapshot_date": "2026-04-04",
+  "temporal_coverage": {
+    "min_fecha_modificacion": "2011-10-13T16:01:00Z",
+    "max_fecha_modificacion": "2026-04-02T22:34:38Z"
+  },
+  "files": [
+    {
+      "filename": "entidades_mercado.csv",
+      "path": "data/raw/entidades_mercado.csv",
+      "rows": 344,
+      "columns": 6,
+      "column_names": [
+        "codEntidad",
+        "codEnvio",
+        "razonSocial",
+        "sigla",
+        "estadoRegistro",
+        "tipoEntidad"
+      ],
+      "byte_size": 51619,
+      "sha256": "a63dd6df1e8a783e25dfa1dbdf7a8f491dbe877fdd11806cc8d4a2396d737334",
+      "encoding": "utf-8",
+      "has_bom": false,
+      "embedded_crlf_count": 0
+    },
+    {
+      "filename": "puntosAtencion_busqueda_completo.csv",
+      "path": "data/raw/puntosAtencion_busqueda_completo.csv",
+      "rows": 11828,
+      "columns": 23,
+      "column_names": [
+        "codigoPAF",
+        "numeroSucursal",
+        "codigoEntidad",
+        "entidad",
+        "fechaModificacion",
+        "estado",
+        "latitud",
+        "longitud",
+        "contenidoHTML",
+        "tipoPAF",
+        "departamento",
+        "centidadTipo",
+        "desGrupo",
+        "tdescripcion",
+        "cgrupo",
+        "tentidadSigla",
+        "ctipoSucursal",
+        "cod_departamento",
+        "cod_entidad",
+        "html_direccion",
+        "html_telefono",
+        "html_horarios_json",
+        "slug_paf"
+      ],
+      "byte_size": 11988359,
+      "sha256": "e468941916847b73ba7f31da8c452bc61864fc673dfe98838fa27aedbb366bf1",
+      "encoding": "utf-8",
+      "has_bom": false,
+      "embedded_crlf_count": 3986
+    },
+    {
+      "filename": "puntosAtencion_tipos.csv",
+      "path": "data/raw/puntosAtencion_tipos.csv",
+      "rows": 31,
+      "columns": 5,
+      "column_names": [
+        "desGrupo",
+        "ccodigo",
+        "tdescripcion",
+        "tnombre",
+        "cgrupo"
+      ],
+      "byte_size": 2961,
+      "sha256": "e96e83ca3fa19ce3d4a933c3329d314b9db6d115954727f7bc1f9f4bcd53914c",
+      "encoding": "utf-8",
+      "has_bom": false,
+      "embedded_crlf_count": 0
+    }
+  ]
+}

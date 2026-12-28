@@ -1,0 +1,24 @@
+{
+  "schema_version": "0.4",
+  "concept_id": "services/asfidigital_api",
+  "resources": [
+    {
+      "id": "asfidigital-rest-api",
+      "access_kind": "data-service",
+      "endpoint_uri": "https://asfidigitalapi.asfi.gob.bo/api",
+      "conforms_to": "openapi:3.1",
+      "resource_selector": "v1/puntosAtencion/busqueda",
+      "supported_formats": [
+        "application/json"
+      ],
+      "capabilities": [
+        "read",
+        "filter"
+      ],
+      "contract_ref": "services/asfidigital_api.openapi.yaml",
+      "max_bytes_hint": 10485760,
+      "read_only": true,
+      "connector_id": "asfidigital-http"
+    }
+  ]
+}

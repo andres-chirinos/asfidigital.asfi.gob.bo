@@ -1,0 +1,46 @@
+$schema: https://datapackage.org/profiles/2.0/datapackage.json
+name: asfidigital-classifications
+title: ASFI Digital Bolivia — Clasificaciones Canónicas
+description: Catálogos de clasificación de departamentos, tipos de entidad, grupos PAF y subtipos PAF.
+version: 1.0.0
+licenses:
+- name: CC-BY-4.0
+  title: Creative Commons Attribution 4.0 International
+  path: https://creativecommons.org/licenses/by/4.0/
+resources:
+- name: departamentos_asfi
+  title: Clasificación de Departamentos de Bolivia (Codificación ASFI)
+  path: departamentos_asfi.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 1130
+  hash: sha256:bb82f96b35cb788600ad6d943d5967784935c449acd5dbc3b0dc0e4e5fa3d84f
+  schema: departamentos_asfi.schema.json
+- name: tipos_entidad
+  title: Clasificación de Tipos de Entidad Financiera Supervisada (ASFI)
+  path: tipos_entidad.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 1194
+  hash: sha256:a36a3eaad2621b74308082ca141fc055b92af40ac41119ae31b9416f1867b45a
+  schema: tipos_entidad.schema.json
+- name: grupos_paf
+  title: Clasificación de Grupos Funcionales de Punto de Atención (ASFI)
+  path: grupos_paf.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 260
+  hash: sha256:f393225d64054eb8abfdf2588379a389b1f722b302d3b9b8b03503c5e9732785
+  schema: grupos_paf.schema.json
+- name: tipos_paf
+  title: Clasificación de Subtipos de Punto de Atención Financiera (ASFI)
+  path: tipos_paf.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 2857
+  hash: sha256:c3a0d4ad24d403f8f32d768c9231403ea3edb7b0514c67a2ef0c71abcee22066
+  schema: tipos_paf.schema.json

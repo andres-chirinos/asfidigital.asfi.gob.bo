@@ -1,0 +1,17 @@
+{
+  "checked_at": "2026-04-04T00:00:00Z",
+  "concept_id": "datasets/entidades_mercado",
+  "distributions": [
+    {
+      "observed_profile": {
+        "byte_size": 30400,
+        "profiled_at": "2026-04-04T00:00:00Z",
+        "row_count": 344
+      },
+      "target_ref": "https://raw.githubusercontent.com/andres-chirinos/asfidigital.asfi.gob.bo/main/data/processed/entidades_mercado.csv",
+      "target_sha256": "07881abc08429e60c05b069c8bd0d531fa4badafc7ef89e28137685e0bf61e9c"
+    }
+  ],
+  "evidence_class": "observed_attestation",
+  "status": "ok"
+}

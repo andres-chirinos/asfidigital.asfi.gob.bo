@@ -1,0 +1,19 @@
+$schema: https://datapackage.org/profiles/2.0/datapackage.json
+name: asfidigital-crosswalks
+title: ASFI Digital Bolivia — Crosswalks Oficiales
+description: Tabla de correspondencia oficial entre la codificación departamental ASFI y datos-bo/ine-dpa.
+version: 1.0.0
+licenses:
+- name: CC-BY-4.0
+  title: Creative Commons Attribution 4.0 International
+  path: https://creativecommons.org/licenses/by/4.0/
+resources:
+- name: departamentos_asfi_to_ine_dpa
+  title: Crosswalk ASFI (1..9) a INE-DPA (01..09)
+  path: departamentos_asfi_to_ine_dpa.csv
+  format: csv
+  mediatype: text/csv
+  encoding: utf-8
+  bytes: 731
+  hash: sha256:c2b5a49e144f76e147dafe97fc56911ea9ecf854be67f70d3f077c80a1c55449
+  schema: departamentos_asfi_to_ine_dpa.schema.json

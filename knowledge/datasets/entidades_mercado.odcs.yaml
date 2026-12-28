@@ -1,0 +1,78 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: asfidigital-entidades-mercado
+name: Entidades Financieras Supervisadas de Bolivia
+version: 1.0.0
+status: active
+domain: sistema-financiero-bolivia
+dataProduct: asfidigital-asfi-gob-bo
+description:
+  purpose: Padrón de entidades financieras supervisadas por la ASFI con clasificación tipada de tipo de
+    entidad.
+  limitations: Corte estático reconciliado (2026-04-04) del portal público ASFI Digital; no sustituye
+    certificados regulatorios en tiempo real.
+  usage: Consumo analítico, geoespacial e interoperabilidad DataMesh bajo licencia CC-BY-4.0 (TLP:CLEAR).
+schema:
+- name: entidades_mercado
+  physicalType: csv
+  description: Padrón de entidades financieras supervisadas por la ASFI con clasificación tipada de tipo
+    de entidad.
+  properties:
+  - name: codEntidad
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Identificador único de la entidad financiera supervisada por ASFI (clave primaria).
+  - name: codEnvio
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código institucional de envío de información regulatoria asignado por ASFI.
+  - name: razonSocial
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Razón social legal completa de la entidad financiera supervisada.
+  - name: sigla
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Sigla oficial de la entidad con espacios extremos normalizados.
+  - name: estadoRegistro
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código de estado de registro en el padrón ASFI (A = activo).
+  - name: tipo_entidad_codigo
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Código alfanumérico de tipo de entidad (patrón T###) parseado desde tipoEntidad.
+    logicalTypeOptions:
+      pattern: ^T\d{3}$
+  - name: centidad_tipo
+    logicalType: integer
+    physicalType: BIGINT
+    required: true
+    description: Código numérico de tipo de entidad correspondiente a puntos_atencion.centidadTipo.
+  - name: tipo_entidad_nombre
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Denominación oficial del tipo de entidad financiera supervisada.
+  - name: tipo_entidad_estado
+    logicalType: string
+    physicalType: VARCHAR
+    required: true
+    description: Estado del catálogo del tipo de entidad en ASFI.
+  - name: tipo_entidad_vigente
+    logicalType: boolean
+    physicalType: BOOLEAN
+    required: true
+    description: Indicador booleano de vigencia del tipo de entidad financiera.
+slaProperties:
+- property: freshness
+  value: 90
+  unit: days
+  driver: analytics
+  description: Actualización periódica por corte reproducible desde asfidigital.asfi.gob.bo.
